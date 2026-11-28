@@ -11,6 +11,7 @@
     "build": "node scripts/build.js",
     "build:usb": "node scripts/build-bootable-simple.js",
     "build:usb:windows": "node scripts/create-bootable-usb-windows.js",
+    "build:installer": "cd installer && npm run build:portable",
     "wifi-scan": "node scripts/wifi-scan.js",
     "hw-info": "node scripts/hw-info.js",
     "ai-server": "node src/ai/server.js",

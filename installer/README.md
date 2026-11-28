@@ -6,7 +6,6 @@ A Windows GUI installer for flashing AI OS Kernel onto USB drives.
 
 1. **Run as Administrator** - Required for USB device access
 2. **Install Node.js** - Download from https://nodejs.org
-3. **Install electron-builder** - `npm install -g electron-builder`
 
 ## Building the Installer
 
@@ -22,26 +21,20 @@ npm install
 npm run build:portable
 
 # The .exe will be in the dist/ folder
+# Or run install.bat to launch the installer
 ```
 
-## Building NSIS Installer
+## Available Build Commands
 
-```powershell
-# Build with installer UI
-npm run build
-```
-
-## Development
-
-```powershell
-# Start development version
-npm start
-```
+- `npm run start` - Start development version
+- `npm run pack` - Build packed portable app
+- `npm run build:portable` - Build portable app (same as pack)
+- `npm run clean` - Remove built files
 
 ## Features
 
 - **Username/Password Setup** - Optional credentials for first boot
-- **USB Drive Enumeration** - Automatically detects USB drives
+- **USB Drive Enumeration** - Automatically detects USB drives via PowerShell
 - **Image Selection** - Browse for .img, .iso, or .dd files
 - **Progress Tracking** - Real-time flash progress display
 - **Settings Persistence** - Remembers your preferences
@@ -69,3 +62,25 @@ sudo npm run build:usb    # From the root project directory
 ```
 
 This creates a bootable USB image that can be flashed using `dd` or balenaEtcher.
+
+## Troubleshooting
+
+### "electron-builder" NSIS errors
+If you encounter NSIS template errors, use `npm run pack` which uses electron-packager directly:
+```powershell
+npm run pack
+copy "AI-OS-Kernel-Installer-win32-x64\AI-OS-Kernel-Installer.exe" "dist\AI-OS-Kernel-Installer-1.0.0.exe"
+```
+
+### Drive detection not working
+The installer uses PowerShell `Get-Disk` cmdlet to detect USB drives. Run PowerShell as Administrator and ensure the execution policy allows script execution:
+```powershell
+Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
+```
+
+## Output Files
+
+After building, you'll find in `dist/`:
+- `AI-OS-Kernel-Installer-1.0.0-portable.zip` - Zip archive of the portable app
+- `AI-OS-Kernel-Installer-1.0.0.exe` - Standalone portable executable
+- `builder-debug.yml` - Debug configuration file

@@ -5,16 +5,17 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win --x64",
-    "build:portable": "electron-builder --win portable --x64",
-    "dist": "electron-builder"
+    "pack": "electron-packager . AI-OS-Kernel-Installer --platform=win32 --arch=x64 --electron-version=28.3.3",
+    "build:portable": "npm run pack",
+    "clean": "rmdir /s /q AI-OS-Kernel-Installer-win32-x64 2>nul || echo Cleaned"
   },
   "build": {
     "appId": "com.ai-os-kernel.installer",
     "productName": "AI OS Kernel Installer",
     "copyright": "Copyright © 2026 AI OS Kernel",
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "files": [
       "main.js",
@@ -23,27 +24,12 @@
       "assets/**/*"
     ],
     "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": ["x64"]
-        },
-        {
-          "target": "portable",
-          "arch": ["x64"]
-        }
-      ],
+      "target": "portable",
       "requestedExecutionLevel": "requireAdministrator"
     },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "AI OS Kernel Installer"
-    },
     "portable": {
-      "artifactName": "AI-OS-Kernel-Installer-${version}.exe"
+      "artifactName": "AI-OS-Kernel-Installer-${version}.exe",
+      "useZip": true
     }
   },
   "dependencies": {
@@ -51,6 +37,7 @@
   },
   "devDependencies": {
     "electron": "^28.0.0",
-    "electron-builder": "^24.9.1"
+    "electron-builder": "^24.9.1",
+    "electron-packager": "^17.1.2"
   }
 }
