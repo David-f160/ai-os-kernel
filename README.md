@@ -1,0 +1,248 @@
+# AI OS Kernel
+
+An AI-powered operating system that boots an AI assistant with adaptive model loading based on hardware capabilities.
+
+## Features
+
+- 🤖 **Adaptive AI Loading** - Automatically selects the right AI model based on your PC's specs
+- 📶 **WiFi Management** - Scan and connect to WiFi networks via API
+- 🔑 **API Key Control** - Secure access control via API keys
+- 🖥️ **Hardware Detection** - Detects CPU, RAM, GPU, and more
+- 🌐 **Local API Server** - RESTful API for controlling the AI OS
+- 🎨 **AI-Powered Personalization** - Tell the AI to make your computer exactly how you want it
+
+## Architecture
+
+```
+ai-os-kernel/
+├── src/
+│   ├── core/          # Kernel and API endpoints
+│   ├── hardware/      # Hardware detection module
+│   ├── ai/           # AI model loading and inference
+│   ├── network/      # WiFi and network management
+│   └── ui/           # Future: User interface
+├── scripts/          # Utility scripts
+├── configs/          # Configuration files
+└── tests/            # Unit tests
+```
+
+## Installation
+
+```bash
+git clone <repo-url>
+cd ai-os-kernel
+npm install
+```
+
+## 🚀 Create Bootable USB/ISO (Bare Metal Boot)
+
+**This creates a REAL bootable operating system** that runs without any host OS!
+
+### Linux/macOS/WSL2 (requires root/sudo)
+```bash
+npm run build:usb
+```
+
+### Windows (requires WSL2 with Ubuntu)
+```bash
+npm run build:usb:windows
+```
+
+This creates:
+- `output/ai-os-kernel.iso` - Bootable ISO (VirtualBox, VMware, DVD)
+- `output/ai-os-kernel.img` - Raw USB disk image
+
+### Write to USB
+```bash
+# Linux/macOS (sudo required)
+sudo ./scripts/write-usb.sh /dev/sdX
+
+# Windows (PowerShell as Administrator)
+.\scripts\write-usb.ps1 -Device X:
+```
+
+### Test in VM
+```bash
+# Quick test with ISO
+qemu-system-x86_64 -cdrom output/ai-os-kernel.iso -m 2G
+
+# With USB image (persistence)
+qemu-system-x86_64 -drive file=output/ai-os-kernel.img,format=raw -m 2G
+```
+
+See [BOOT.md](BOOT.md) for detailed documentation on the boot system.
+
+## Usage
+
+### Start AI OS Kernel
+```bash
+npm start
+```
+
+### Development Mode
+```bash
+npm run dev
+```
+
+### Scan WiFi Networks
+```bash
+npm run wifi-scan
+```
+
+### Check Hardware Info
+```bash
+npm run hw-info
+```
+
+## AI-Powered Customization
+
+You can tell the AI to completely customize your computer environment!
+
+### Set up a workspace
+```bash
+# Coding setup
+curl -X POST http://localhost:3000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Make my computer a coding environment", "apiKey": "your-api-key"}'
+
+# Gaming setup
+curl -X POST http://localhost:3000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Set up my computer for gaming", "apiKey": "your-api-key"}'
+```
+
+### Use presets
+```bash
+# Get available presets
+curl http://localhost:3000/api/presets
+
+# Apply coding preset
+curl -X POST http://localhost:3000/api/preset/apply \
+  -H "Content-Type: application/json" \
+  -d '{"preset": "coding", "apiKey": "your-api-key"}'
+```
+
+### Available Presets
+- **coding** - Developer setup with VSCode, terminal, browser, Docker
+- **gaming** - Gaming-optimized environment with Steam, Discord
+- **media** - Media center for streaming and music
+- **education** - Study and research optimized setup
+- **creative** - Art and design studio (GIMP, Krita, Blender)
+- **productivity** - Work-focused setup with email, calendar
+
+### Voice Commands
+You can also control your computer with voice! Just say things like:
+- "Set up my computer for coding"
+- "Make my desktop better for gaming"
+- "Optimize for media consumption"
+- "Install apps for video editing"
+
+### Customize desktop directly
+```bash
+curl -X POST http://localhost:3000/api/desktop/customize \
+  -H "Content-Type: application/json" \
+  -d '{
+    "layout": "single-monitor",
+    "apps": ["vscode", "terminal", "browser"],
+    "wallpaper": "my-wallpaper.jpg",
+    "apiKey": "your-api-key"
+  }'
+```
+
+## API Endpoints
+
+All endpoints are available at `http://localhost:3000/api/`
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | /health | Health check |
+| GET | /hardware | Get hardware info |
+| GET | /ai/status | Get AI model status |
+| GET | /presets | Get available customization presets |
+| GET | /wifi/scan | Scan for WiFi networks |
+| POST | /wifi/connect | Connect to WiFi |
+| POST | /chat | Send message to AI (supports customization requests) |
+| POST | /key | Set API key |
+| POST | /preset/apply | Apply a preset configuration |
+| POST | /desktop/customize | Customize desktop layout directly |
+
+## Hardware Requirements
+
+| Performance Score | Recommended Model | RAM | Storage |
+|-------------------|-------------------|-----|---------|
+| 100+ | Llama-3 70B | 32GB+ | 1TB+ |
+| 70-99 | Llama-3 8B | 16GB | 500GB |
+| 40-69 | Llama-3 1B | 8GB | 250GB |
+| <40 | Phi-2 | 4GB | 100GB |
+
+## Development Roadmap
+
+- [x] Web-based UI dashboard
+- [x] Voice command support
+- [x] System command execution
+- [x] **Bootable USB/ISO creation (bare metal boot)**
+- [ ] Docker containerization
+- [ ] Local AI inference engine
+- [ ] Mobile app companion
+- [ ] Plugin system
+- [ ] Cross-platform support (Windows, macOS, Linux)
+
+## Project Structure
+
+```
+ai-os-kernel/
+├── package.json          # Project configuration
+├── README.md             # This file
+├── configs/
+│   └── default.json      # Configuration file
+├── public/               # Static files
+│   ├── html/
+│   └── assets/
+├── scripts/
+│   ├── hw-info.js              # Hardware detection script
+│   ├── wifi-scan.js            # WiFi scanner
+│   ├── build.js                # Build script
+│   ├── build-bootable-simple.js # Bootable USB/ISO builder (Linux/macOS/WSL2)
+│   ├── create-bootable-usb-windows.js # Bootable builder for Windows (WSL2)
+│   ├── write-usb.sh            # Write USB image (Linux/macOS)
+│   └── write-usb.ps1           # Write USB image (Windows PowerShell)
+├── src/
+│   ├── api-client.js     # JavaScript API client
+│   ├── core/
+│   │   ├── kernel.js     # Main entry point
+│   │   └── api.js        # REST API endpoints
+│   ├── hardware/
+│   │   └── detector.js   # Hardware detection
+│   ├── ai/
+│   │   └── loader.js     # AI model loading
+│   ├── network/
+│   │   └── manager.js    # WiFi management
+│   ├── personalization/
+│   │   └── personalizer.js  # COMPUTER CUSTOMIZATION AI
+│   ├── execution/
+│   │   └── command-runner.js  # System command execution
+│   ├── ui/
+│   │   ├── dashboard.html # Web dashboard
+│   │   └── assets/       # CSS, images, icons
+│   └── voice/
+│       └── voice-controller.js # Voice recognition
+├── tests/
+│   ├── setup.js
+│   └── kernel.test.js
+└── .gitignore
+```
+
+## Starting the Dashboard
+
+```bash
+npm run dashboard
+```
+
+This will:
+1. Start the AI OS kernel server
+2. Open the web dashboard in your browser
+3. Enable full AI-powered computer customization
+
+## License
+
+ISC

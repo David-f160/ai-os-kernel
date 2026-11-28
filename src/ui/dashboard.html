@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI OS Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #eee;
+            min-height: 100vh;
+        }
+
+        .dashboard {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 16px;
+            backdrop-filter: blur(10px);
+        }
+
+        h1 {
+            font-size: 2rem;
+            background: linear-gradient(45deg, #3b82f6, #8b5cf6, #10b981);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .status-dot {
+            width: 12px;
+            height: 12px;
+            background: #10b981;
+            border-radius: 50%;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+
+        .card {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 16px;
+            padding: 20px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .card h2 {
+            font-size: 1.2rem;
+            margin-bottom: 16px;
+            color: #fff;
+        }
+
+        .preset-card {
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .preset-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+        }
+
+        .btn {
+            background: linear-gradient(45deg, #3b82f6, #8b5cf6);
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            color: white;
+            cursor: pointer;
+            font-size: 1rem;
+            transition: all 0.3s ease;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(59, 130, 246, 0.4);
+        }
+
+        .btn:active {
+            transform: translateY(0);
+        }
+
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+
+        input, textarea, select {
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            background: rgba(0, 0, 0, 0.3);
+            color: #fff;
+            font-size: 1rem;
+        }
+
+        input:focus, textarea:focus, select:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+        }
+
+        .preset-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 12px;
+        }
+
+        .preset-option {
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .preset-option:hover {
+            background: rgba(59, 130, 246, 0.2);
+            border-left: 4px solid #3b82f6;
+        }
+
+        .hardware-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+        }
+
+        .hardware-item {
+            background: rgba(0, 0, 0, 0.2);
+            padding: 10px;
+            border-radius: 8px;
+        }
+
+        .hardware-label {
+            font-size: 0.8rem;
+            color: #888;
+            margin-bottom: 4px;
+        }
+
+        .hardware-value {
+            font-size: 1.2rem;
+            font-weight: bold;
+        }
+
+        .voice-btn {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            background: linear-gradient(45deg, #8b5cf6, #3b82f6);
+            border: none;
+            color: white;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            transition: all 0.3s ease;
+            margin-left: 10px;
+        }
+
+        .voice-btn.listening {
+            animation: pulse 1s infinite;
+            box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.7);
+        }
+
+        .message-container {
+            max-height: 300px;
+            overflow-y: auto;
+            margin-bottom: 20px;
+            padding: 10px;
+        }
+
+        .message {
+            padding: 10px 15px;
+            border-radius: 12px;
+            margin-bottom: 10px;
+            max-width: 80%;
+        }
+
+        .message.user {
+            background: rgba(59, 130, 246, 0.2);
+            align-self: flex-end;
+            margin-left: auto;
+        }
+
+        .message.ai {
+            background: rgba(255, 255, 255, 0.1);
+            align-self: flex-start;
+        }
+
+        .chat-input {
+            display: flex;
+            gap: 10px;
+        }
+
+        .chat-input input {
+            flex: 1;
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard">
+        <div class="header">
+            <div>
+                <h1>🤖 AI OS Dashboard</h1>
+                <p>Intelligent Computer Customization</p>
+            </div>
+            <div class="status-indicator">
+                <div class="status-dot"></div>
+                <span>Online</span>
+                <button class="voice-btn" id="voiceBtn" title="Voice Command">🎙️</button>
+            </div>
+        </div>
+
+        <div class="grid">
+            <!-- Hardware Info Card -->
+            <div class="card">
+                <h2>💻 Hardware Info</h2>
+                <div class="hardware-grid" id="hardwareGrid">
+                    <div class="hardware-item">
+                        <div class="hardware-label">CPU Score</div>
+                        <div class="hardware-value" id="cpuScore">-</div>
+                    </div>
+                    <div class="hardware-item">
+                        <div class="hardware-label">RAM</div>
+                        <div class="hardware-value" id="ram">- GB</div>
+                    </div>
+                    <div class="hardware-item">
+                        <div class="hardware-label">Model Score</div>
+                        <div class="hardware-value" id="modelScore">-</div>
+                    </div>
+                    <div class="hardware-item">
+                        <div class="hardware-label">AI Ready</div>
+                        <div class="hardware-value" id="aiReady">-</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick Presets Card -->
+            <div class="card">
+                <h2>⚡ Quick Presets</h2>
+                <p>Click a preset to instantly customize your computer</p>
+                <div class="preset-grid" id="presetGrid">
+                    <div class="preset-option" data-preset="coding">
+                        💻 Coding Setup
+                    </div>
+                    <div class="preset-option" data-preset="gaming">
+                        🎮 Gaming Setup
+                    </div>
+                    <div class="preset-option" data-preset="media">
+                        🎬 Media Center
+                    </div>
+                    <div class="preset-option" data-preset="education">
+                        📚 Education Setup
+                    </div>
+                    <div class="preset-option" data-preset="creative">
+                        🎨 Creative Studio
+                    </div>
+                    <div class="preset-option" data-preset="productivity">
+                        📈 Productivity
+                    </div>
+                </div>
+            </div>
+
+            <!-- Custom Setup Card -->
+            <div class="card">
+                <h2>🎨 Custom Setup</h2>
+                <p>Describe how you want your computer configured</p>
+                <div class="message-container" id="messageContainer">
+                    <div class="message ai">Hello! I'm your AI OS assistant. Tell me how you'd like your computer to be set up!</div>
+                </div>
+                <div class="chat-input">
+                    <input type="text" id="userInput" placeholder="e.g., Make my desktop blue with VSCode and Chrome...">
+                    <button class="btn" id="sendBtn">Send</button>
+                </div>
+            </div>
+
+            <!-- WiFi Status Card -->
+            <div class="card">
+                <h2>📶 WiFi Status</h2>
+                <div id="wifiStatus">
+                    <p>Status: <span id="wifiConnected">Not connected</span></p>
+                    <p>SSID: <span id="wifiSSID">-</span></p>
+                </div>
+                <button class="btn" id="scanWiFi" style="margin-top: 10px;">Scan Networks</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // API Key (in production, this would be set securely)
+        const API_KEY = 'demo-api-key';
+        const BASE_URL = 'http://localhost:3000/api';
+
+        // Initialize dashboard
+        document.addEventListener('DOMContentLoaded', () => {
+            loadHardwareInfo();
+            loadPresets();
+            loadWiFiStatus();
+        });
+
+        // Load hardware info
+        async function loadHardwareInfo() {
+            try {
+                const res = await fetch(`${BASE_URL}/hardware`);
+                const data = await res.json();
+
+                document.getElementById('cpuScore').textContent = data.hardware.score;
+                document.getElementById('ram').textContent = data.hardware.ram;
+                document.getElementById('modelScore').textContent = 'Calculating...';
+
+                // Calculate model recommendation
+                const score = data.hardware.score;
+                if (score >= 100) {
+                    document.getElementById('modelScore').textContent = '70B (Large)';
+                    document.getElementById('aiReady').textContent = '✅ Excellent';
+                } else if (score >= 70) {
+                    document.getElementById('modelScore').textContent = '8B (Medium)';
+                    document.getElementById('aiReady').textContent = '✅ Good';
+                } else if (score >= 40) {
+                    document.getElementById('modelScore').textContent = '1B (Small)';
+                    document.getElementById('aiReady').textContent = '✅ Adequate';
+                } else {
+                    document.getElementById('modelScore').textContent = '500MB (Tiny)';
+                    document.getElementById('aiReady').textContent = '⚠️ Limited';
+                }
+            } catch (e) {
+                document.getElementById('aiReady').textContent = '❌ Offline';
+            }
+        }
+
+        // Load presets
+        async function loadPresets() {
+            try {
+                const res = await fetch(`${BASE_URL}/presets`);
+                const data = await res.json();
+
+                const grid = document.getElementById('presetGrid');
+                grid.innerHTML = '';
+
+                data.presets.forEach(preset => {
+                    const div = document.createElement('div');
+                    div.className = 'preset-option';
+                    div.dataset.preset = preset.name;
+                    div.innerHTML = `<strong>${preset.name}</strong><br><small>${preset.description}</small>`;
+                    div.addEventListener('click', () => applyPreset(preset.name));
+                    grid.appendChild(div);
+                });
+            } catch (e) {
+                console.log('Presets not loaded');
+            }
+        }
+
+        // Apply preset
+        async function applyPreset(preset) {
+            try {
+                const res = await fetch(`${BASE_URL}/preset/apply`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ preset, apiKey: API_KEY })
+                });
+
+                const data = await res.json();
+                addMessage('system', `✅ Applied ${preset} preset successfully!`);
+            } catch (e) {
+                addMessage('system', `❌ Failed to apply preset`);
+            }
+        }
+
+        // Chat with AI
+        async function sendChat() {
+            const input = document.getElementById('userInput');
+            const message = input.value.trim();
+            if (!message) return;
+
+            addMessage('user', message);
+            input.value = '';
+
+            try {
+                const res = await fetch(`${BASE_URL}/chat`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ message, apiKey: API_KEY })
+                });
+
+                const data = await res.json();
+                const response = data.response?.text || data.response || 'No response';
+                addMessage('ai', response);
+            } catch (e) {
+                addMessage('ai', 'Sorry, I could not connect to the AI. Please check if the server is running.');
+            }
+        }
+
+        // Add message to chat
+        function addMessage(sender, text) {
+            const container = document.getElementById('messageContainer');
+            const msg = document.createElement('div');
+            msg.className = `message ${sender}`;
+            msg.textContent = text;
+            container.appendChild(msg);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        // WiFi functions
+        async function scanWiFi() {
+            try {
+                const res = await fetch(`${BASE_URL}/wifi/scan`);
+                const data = await res.json();
+                addMessage('system', `📶 Found ${data.networks?.length || 0} networks`);
+            } catch (e) {
+                addMessage('system', '❌ Could not scan WiFi networks');
+            }
+        }
+
+        async function loadWiFiStatus() {
+            try {
+                const res = await fetch(`${BASE_URL}/wifi/status`);
+                if (res.ok) {
+                    const data = await res.json();
+                    document.getElementById('wifiConnected').textContent = data.connected ? 'Connected' : 'Not connected';
+                    document.getElementById('wifiSSID').textContent = data.ssid || '-';
+                }
+            } catch (e) {
+                document.getElementById('wifiConnected').textContent = 'Unknown';
+            }
+        }
+
+        // Voice command handler
+        const voiceBtn = document.getElementById('voiceBtn');
+        let listening = false;
+        let recognition = null;
+
+        if ('webkitSpeechRecognition' in window) {
+            recognition = new webkitSpeechRecognition();
+            recognition.continuous = false;
+            recognition.interimResults = false;
+            recognition.lang = 'en-US';
+
+            recognition.onresult = async (event) => {
+                const transcript = event.results[0][0].transcript;
+                addMessage('user', transcript);
+
+                const res = await fetch(`${BASE_URL}/chat`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ message: transcript, apiKey: API_KEY })
+                });
+
+                const data = await res.json();
+                addMessage('ai', data.response?.text || 'I heard your request!');
+            };
+        }
+
+        voiceBtn.addEventListener('click', () => {
+            if (!recognition) {
+                alert('Voice recognition not supported in this browser');
+                return;
+            }
+
+            listening = !listening;
+
+            if (listening) {
+                recognition.start();
+                voiceBtn.classList.add('listening');
+            } else {
+                recognition.stop();
+                voiceBtn.classList.remove('listening');
+            }
+        });
+
+        // Event listeners
+        document.getElementById('sendBtn').addEventListener('click', sendChat);
+        document.getElementById('userInput').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendChat();
+        });
+        document.getElementById('scanWiFi').addEventListener('click', scanWiFi);
+    </script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "aiOs": {
+    "name": "AI OS Kernel",
+    "version": "1.0.0",
+    "port": 3000
+  },
+  "ai": {
+    "defaultModel": "auto",
+    "modelPath": "./models",
+    "cacheDir": "./cache",
+    "maxContextLength": 4096
+  },
+  "network": {
+    "autoConnect": true,
+    "preferredNetwork": "",
+    "wifiTimeout": 30,
+    "enableWiFi": true
+  },
+  "hardware": {
+    "minRamGb": 4,
+    "minCpuCores": 2,
+    "autoDetect": true
+  }
+}
