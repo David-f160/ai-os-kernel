@@ -62,6 +62,14 @@ Privacy AI runs as a security guardian layer that monitors and controls all syst
 | `/ai/train` | **PROMPT** | Local model training |
 | `/ai/weights/*` | **DENY** | Model weights protection |
 | `/system/keys/*` | **DENY** | API key storage |
+| `**/package.json` | **DENY** | Core project config - no AI modification |
+| `**/BOOT.md` | **DENY** | Boot documentation |
+| `**/BUILD_SUMMARY.md` | **DENY** | Build documentation |
+| `**/MANIFESTO.md` | **DENY** | Project manifest |
+| `**/src/core/*` | **DENY** | Core kernel - no AI self-modification |
+| `**/scripts/build*.js` | **DENY** | Build scripts protected |
+| `**/scripts/write-usb.*` | **DENY** | USB writer tools protected |
+| `**/configs/*` | **PROMPT** | Config changes require approval |
 
 ## Access Control Matrix
 

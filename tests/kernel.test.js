@@ -2,33 +2,32 @@
  * Tests for AI OS Kernel
  */
 
-import request from 'supertest';
-import { hardwareInfo } from '../src/hardware/detector.js';
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { hardwareInfo, getRecommendedModel } from '../src/hardware/detector.js';
 
 describe('AI OS Kernel Tests', () => {
   describe('Hardware Detection', () => {
-    it('should detect hardware info', async () => {
+    test('should detect hardware info', async () => {
       const hw = await hardwareInfo();
-      expect(hw).toHaveProperty('cpu');
-      expect(hw).toHaveProperty('ram');
-      expect(hw).toHaveProperty('score');
+      assert.ok(hw.cpu, 'Should have cpu');
+      assert.ok(hw.ram, 'Should have ram');
+      assert.ok(typeof hw.score === 'number', 'Should have numeric score');
     });
 
-    it('hardware score should be a number', async () => {
+    test('hardware score should be a number', async () => {
       const hw = await hardwareInfo();
-      expect(typeof hw.score).toBe('number');
+      assert.ok(typeof hw.score === 'number', 'Score should be a number');
     });
   });
 
   describe('AI Model Selection', () => {
-    it('should recommend appropriate model', async () => {
+    test('should recommend appropriate model', async () => {
       const hw = await hardwareInfo();
-      const { getRecommendedModel } = await import('../src/hardware/detector.js');
       const model = getRecommendedModel(hw);
-
-      expect(model).toHaveProperty('type');
-      expect(model).toHaveProperty('model');
-      expect(model).toHaveProperty('size');
+      assert.ok(model.type, 'Should have type');
+      assert.ok(model.model, 'Should have model name');
+      assert.ok(model.size, 'Should have size');
     });
   });
 });

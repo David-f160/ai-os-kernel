@@ -2,85 +2,86 @@
  * Tests for AI OS Boot Kernel
  */
 
-import request from 'supertest';
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
 import { hardwareInfo } from '../src/hardware/detector.js';
 
 describe('AI OS Boot Kernel Tests', () => {
   describe('Hardware Detection', () => {
-    it('should detect hardware info', async () => {
+    test('should detect hardware info', async () => {
       const hw = await hardwareInfo();
-      expect(hw).toHaveProperty('cpu');
-      expect(hw).toHaveProperty('ram');
-      expect(hw).toHaveProperty('score');
+      assert.ok(hw.cpu, 'Should have cpu');
+      assert.ok(hw.ram, 'Should have ram');
+      assert.ok(typeof hw.score === 'number', 'Should have numeric score');
     });
 
-    it('hardware score should be a number', async () => {
+    test('hardware score should be a number', async () => {
       const hw = await hardwareInfo();
-      expect(typeof hw.score).toBe('number');
+      assert.ok(typeof hw.score === 'number', 'Score should be a number');
     });
   });
 
   describe('AI Model Selection', () => {
-    it('should recommend appropriate model', async () => {
+    test('should recommend appropriate model', async () => {
       const hw = await hardwareInfo();
       const { getRecommendedModel } = await import('../src/hardware/detector.js');
       const model = getRecommendedModel(hw);
 
-      expect(model).toHaveProperty('type');
-      expect(model).toHaveProperty('model');
-      expect(model).toHaveProperty('size');
+      assert.ok(model.type, 'Should have type');
+      assert.ok(model.model, 'Should have model name');
+      assert.ok(model.size, 'Should have size');
     });
 
-    it('high-end hardware should get large model', async () => {
+    test('high-end hardware should get large model', async () => {
       const { getRecommendedModel } = await import('../src/hardware/detector.js');
       const model = getRecommendedModel({ score: 150 });
-      expect(model.type).toBe('large');
+      assert.strictEqual(model.type, 'large');
     });
 
-    it('low-end hardware should get tiny model', async () => {
+    test('low-end hardware should get tiny model', async () => {
       const { getRecommendedModel } = await import('../src/hardware/detector.js');
       const model = getRecommendedModel({ score: 20 });
-      expect(model.type).toBe('tiny');
+      assert.strictEqual(model.type, 'tiny');
     });
   });
 
   describe('Privacy AI Security', () => {
-    it('should evaluate privacy rules', async () => {
+    test('should evaluate privacy rules', async () => {
       const { PrivacyAI, SECURITY_LEVEL } = await import('../src/security/privacy-ai.js');
       const privacy = new PrivacyAI({ level: SECURITY_LEVEL.BASIC });
       await privacy.initialize();
 
       // Test file access evaluation
       const result = await privacy.evaluatePrivacy('read', 'C:\\Users\\Documents\\test.txt');
-      expect(result).toHaveProperty('approved');
-      expect(typeof result.approved).toBe('boolean');
+      assert.ok(result.hasOwnProperty('approved'));
+      assert.ok(typeof result.approved === 'boolean');
     });
   });
 
   describe('Boot Kernel Structure', () => {
-    it('should have correct boot stages', async () => {
+    test('should have correct boot stages', async () => {
       const { BootKernel } = await import('../src/boot/boot-kernel.js');
       const bootKernel = new BootKernel({ securityLevel: 'basic' });
 
-      expect(bootKernel.bootState.initialized).toBe(false);
-      expect(bootKernel.bootState.aiReady).toBe(false);
-      expect(bootKernel.bootState.systemAccess).toBe(0);
+      assert.strictEqual(bootKernel.bootState.initialized, false);
+      assert.strictEqual(bootKernel.bootState.aiReady, false);
+      assert.strictEqual(bootKernel.bootState.systemAccess, 0);
     });
 
-    it('should configure different access levels', async () => {
+    test('should configure different access levels', async () => {
       const { BootKernel } = await import('../src/boot/boot-kernel.js');
 
       // Test high-end system
       const highEnd = new BootKernel();
       highEnd.bootContext = { hardwareScore: 150 };
       await highEnd.configureSystemAccess();
-      expect(highEnd.bootState.systemAccess).toBe(100);
+      assert.strictEqual(highEnd.bootState.systemAccess, 100);
 
       // Test low-end system
       const lowEnd = new BootKernel();
       lowEnd.bootContext = { hardwareScore: 30 };
       await lowEnd.configureSystemAccess();
-      expect(lowEnd.bootState.systemAccess).toBe(40);
+      assert.strictEqual(lowEnd.bootState.systemAccess, 40);
     });
   });
 });

@@ -8,19 +8,37 @@ import si from 'systeminformation';
 
 export async function hardwareInfo() {
   try {
-    const [cpu, mem, disk, gpu, os] = await Promise.all([
+    const [cpu, mem, gpu, os] = await Promise.all([
       si.cpu(),
       si.mem(),
-      si.disk(),
       si.graphics(),
-      si.osinfo()
+      si.osInfo()
     ]);
+
+    // Disk detection - use diskLayout (replacement for deprecated disk())
+    let storage = 256; // default
+    try {
+      const diskLayout = await si.diskLayout();
+      if (diskLayout && diskLayout.length > 0) {
+        storage = Math.round(diskLayout.map(d => d.size).reduce((a, b) => a + b, 0) / (1024 * 1024 * 1024));
+      }
+    } catch (diskError) {
+      // Fallback to fsSize if diskLayout fails
+      try {
+        const fsSize = await si.fsSize();
+        if (fsSize && fsSize.length > 0) {
+          storage = Math.round(fsSize.map(f => f.size).reduce((a, b) => a + b, 0) / (1024 * 1024 * 1024));
+        }
+      } catch (fsError) {
+        // Use default
+      }
+    }
 
     return {
       cpu: `${cpu.manufacturer} ${cpu.brand}`,
       cores: cpu.cores,
       ram: Math.round(mem.total / (1024 * 1024 * 1024)),
-      storage: Math.round(disk.map(d => d.size).reduce((a, b) => a + b, 0) / (1024 * 1024 * 1024)),
+      storage,
       gpu: gpu.controllers.length > 0 ? gpu.controllers[0].model : null,
       os: os.distro,
       architecture: os.arch,

@@ -184,3 +184,6 @@ export const EXECUTABLE_COMMANDS = {
   createScheduledTask,
   runCommand
 };
+
+// Alias for backward compatibility
+export const executeCommand = runCommand;
