@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$Device,
 
-    [string]$Image = "ai-os-kernel.img"
+    [string]$Image = "ai-os-kernel.img",
+
+    [string]$Credentials = ""
 )
 
 Write-Host "AI OS Kernel - USB Writer" -ForegroundColor Cyan
@@ -41,6 +43,28 @@ $bytes = [System.IO.File]::ReadAllBytes($Image)
 $stream = [System.IO.File]::OpenWrite($disk.DevicePath)
 $stream.Write($bytes, 0, $bytes.Length)
 $stream.Close()
+
+Write-Host "`n✅ Image written! USB is ready to boot." -ForegroundColor Green
+
+# Handle credentials if provided
+if ($Credentials -and (Test-Path $Credentials)) {
+    Write-Host "Copying credentials to USB..."
+    try {
+        # Give Windows time to recognize the new partitions
+        Start-Sleep -Seconds 3
+
+        # Get the new volumes on the disk
+        $volumes = $disk | Get-Partition | Get-Volume | Where-Object { $_.DriveLetter }
+        if ($volumes) {
+            $targetDrive = $volumes[0].DriveLetter + ':'
+            $destPath = "$targetDrive\ai-os-credentials.json"
+            Copy-Item $Credentials -Destination $destPath -Force
+            Write-Host "Credentials copied to $destPath" -ForegroundColor Green
+        }
+    } catch {
+        Write-Warning "Could not copy credentials to USB (will work on first boot): $_"
+    }
+}
 
 Write-Host "`n✅ Done! USB is ready to boot." -ForegroundColor Green
 Write-Host "Insert into target PC, boot from USB (F12/F2/Del for boot menu)."
