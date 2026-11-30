@@ -2,6 +2,16 @@
 
 A Windows GUI installer for flashing AI OS Kernel onto USB drives.
 
+## Overview
+
+✅ **Build Complete** - Portable EXE available in `dist/`
+
+The installer includes:
+- Multi-key encryption for API keys
+- AES-256-GCM encryption
+- Automatic USB drive detection
+- Optional username/password setup
+
 ## Prerequisites
 
 1. **Run as Administrator** - Required for USB device access
@@ -33,6 +43,13 @@ npm run build:portable
 
 ## Features
 
+### Security Features ✅
+- **AES-256-GCM Encryption** - All API keys encrypted at rest
+- **Multi-Key Support** - Multiple API keys with automatic failover
+- **Company Data Isolation** - Prompts encrypted for company keys
+- **Admin Execution** - Requires Administrator privileges for USB access
+
+### Core Features
 - **Username/Password Setup** - Optional credentials for first boot
 - **USB Drive Enumeration** - Automatically detects USB drives via PowerShell
 - **Image Selection** - Browse for .img, .iso, or .dd files
@@ -53,6 +70,31 @@ npm run build:portable
 - **Windows 10/11** with Administrator privileges
 - **PowerShell** execution policy configured
 
+## Encryption & Multi-Key Support
+
+### How It Works
+
+All API keys are encrypted using AES-256-GCM:
+
+```
+User Input → Encrypt (AES-256-GCM) → Store encrypted key
+Load API: Decrypt → Use key → Re-encrypt if needed
+```
+
+### Multi-Key Failover
+
+When multiple API keys are configured:
+1. System selects highest priority healthy key
+2. Falls back to next priority on failure
+3. Uses hardware-adaptive model selection
+4. Encrypts prompts for company keys
+
+### Security Level Options
+
+- **BASIC**: Standard protection
+- **ENHANCED**: Balanced security (default)
+- **PARANOID**: Maximum protection
+
 ## Building on Linux/macOS/WSL2
 
 Use the native build system instead:
@@ -62,6 +104,21 @@ sudo npm run build:usb    # From the root project directory
 ```
 
 This creates a bootable USB image that can be flashed using `dd` or balenaEtcher.
+
+## Legal Documents
+
+The installer includes these legal protections:
+
+- **Terms of Service** - `/TERMS_OF_SERVICE.md`
+- **Privacy Policy** - `/PRIVACY_POLICY.md`
+- **Disclaimer** - `/DISCLAIMER.md`
+
+### GDPR/CCPA Compliance
+
+- Data encrypted at rest
+- Right to erasure supported
+- Minimal data collection
+- User consent for analytics
 
 ## Troubleshooting
 
@@ -84,3 +141,8 @@ After building, you'll find in `dist/`:
 - `AI-OS-Kernel-Installer-1.0.0-portable.zip` - Zip archive of the portable app
 - `AI-OS-Kernel-Installer-1.0.0.exe` - Standalone portable executable
 - `builder-debug.yml` - Debug configuration file
+
+## Git History
+
+- Latest commit: Multi-key encryption, legal docs, security rules added
+- Previous commit: `21fe171` - Initial commit with AI tampering protection

@@ -10,9 +10,10 @@
 
 import express from 'express';
 import { hardwareInfo } from '../hardware/detector.js';
+import { createAIEngine } from '../ai/inference.js';
 import { initNetwork } from '../network/manager.js';
-import { loadAIModel } from '../ai/loader.js';
 import { initAPI } from './api.js';
+import { pluginManager } from '../plugins/index.js';
 
 const app = express();
 const PORT = process.env.AI_OS_PORT || 3000;
@@ -38,17 +39,24 @@ async function initialize() {
     console.log(`   Storage: ${systemState.hardware.storage} GB`);
     console.log(`   GPU: ${systemState.hardware.gpu || 'None'}`);
 
-    // 2. Load appropriate AI model
-    console.log('\n🧠 Loading AI model...');
-    systemState.ai = await loadAIModel(systemState.hardware);
+    // 2. Initialize local AI inference engine
+    console.log('\n🧠 Initializing local AI inference engine...');
+    systemState.ai = await createAIEngine();
     console.log(`   Model: ${systemState.ai.model}`);
+    console.log(`   Type: ${systemState.ai.type}`);
     console.log(`   Size: ${systemState.ai.size} MB`);
 
     // 3. Initialize networking
     console.log('\n📶 Initializing network...');
     systemState.network = await initNetwork();
 
-    // 4. Initialize API server
+    // 4. Initialize plugins
+    console.log('\n🔌 Initializing plugins...');
+    const pluginResults = await pluginManager.initialize();
+    const initializedPlugins = pluginResults.filter(r => r.success).map(r => r.name);
+    console.log(`   ${initializedPlugins.length} plugin(s) initialized: ${initializedPlugins.join(', ')}`);
+
+    // 5. Initialize API server
     console.log('\n🌐 Starting API server...');
     initAPI(app, systemState);
 
@@ -70,6 +78,7 @@ process.on('SIGTERM', () => {
   if (systemState.ai && systemState.ai.cleanup) {
     systemState.ai.cleanup();
   }
+  pluginManager.cleanup();
   process.exit(0);
 });
 

@@ -71,6 +71,21 @@ Privacy AI runs as a security guardian layer that monitors and controls all syst
 | `**/scripts/write-usb.*` | **DENY** | USB writer tools protected |
 | `**/configs/*` | **PROMPT** | Config changes require approval |
 
+### Company API Key Protection
+| Pattern | Action | Reason |
+|---------|--------|--------|
+| `*.key` | **DENY** | API key files |
+| `.env` | **DENY** | Environment variables |
+| `*.pem` | **DENY** | Private keys |
+| `*.p12` | **DENY** | PKCS#12 certificates |
+| `C:\Users\*\Documents\Work\*` | **DENY** | Work documents |
+| `C:\Users\*\Desktop\Projects\*` | **DENY** | Development projects |
+| `C:\Users\*\source\*` | **DENY** | Source code |
+| `C:\Users\*\.aws\*` | **DENY** | AWS credentials |
+| `config/keys.enc` | **DENY** | Encrypted API keys |
+| `config/.master.key` | **DENY** | Master encryption key |
+| `src/security/key-manager.js` | **DENY** | Key management logic |
+
 ## Access Control Matrix
 
 ### Permission Levels (0-100)

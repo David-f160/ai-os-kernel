@@ -28,7 +28,7 @@ fetch(url, {
 ## Endpoints
 
 ### Health Check
-**GET** `/health`
+**GET** `/api/health`
 
 Check if the AI OS is running.
 
@@ -46,7 +46,7 @@ Response:
 ```
 
 ### Hardware Information
-**GET** `/hardware`
+**GET** `/api/hardware`
 
 Get detailed hardware information.
 
@@ -72,7 +72,7 @@ Response:
 ```
 
 ### AI Status
-**GET** `/ai/status`
+**GET** `/api/ai/status`
 
 Get the status of the loaded AI model.
 
@@ -90,7 +90,7 @@ Response:
 ```
 
 ### Chat with AI
-**POST** `/chat`
+**POST** `/api/chat`
 
 Send a message to the AI. Supports natural language computer customization.
 
@@ -109,8 +109,14 @@ The AI can understand requests like:
 - "Optimize for media consumption"
 - "Create a creative workspace"
 
+### Multi-Key Encryption
+
+All API keys are encrypted using **AES-256-GCM** with **PBKDF2** key derivation (100,000 iterations). This ensures company API keys remain secure.
+
+When using company API keys, prompts are automatically encrypted before transmission to protect sensitive data.
+
 ### WiFi Scan
-**GET** `/wifi/scan`
+**GET** `/api/wifi/scan`
 
 Scan for available WiFi networks.
 
@@ -128,7 +134,7 @@ Response:
 ```
 
 ### WiFi Connect
-**POST** `/wifi/connect`
+**POST** `/api/wifi/connect`
 
 Connect to a WiFi network.
 
@@ -151,7 +157,7 @@ Response:
 ```
 
 ### Get Presets
-**GET** `/presets`
+**GET** `/api/presets`
 
 Get all available customization presets.
 
@@ -173,7 +179,7 @@ Response:
 ```
 
 ### Apply Preset
-**POST** `/preset/apply`
+**POST** `/api/preset/apply`
 
 Apply a preset configuration.
 
@@ -195,7 +201,7 @@ Available presets:
 - `productivity` - Work setup
 
 ### Customize Desktop
-**POST** `/desktop/customize`
+**POST** `/api/desktop/customize`
 
 Directly customize your desktop.
 
@@ -210,15 +216,135 @@ curl -X POST http://localhost:3000/api/desktop/customize \
   }'
 ```
 
-### Set API Key
-**POST** `/key`
+### Set API Key (Single-Key Mode)
+**POST** `/api/key`
 
-Set your API key for authentication.
+Set your API key for authentication (backward compatible single-key mode).
 
 ```bash
 curl -X POST http://localhost:3000/api/key \
   -H "Content-Type: application/json" \
-  -d '{"apiKey": "your-new-api-key"}'
+  -d '{"apiKey": "sk-your-openai-key"}'
+```
+
+### Multi-Key Management
+
+#### List All API Keys
+**GET** `/api/keys`
+
+List all configured API keys (IDs only, keys are encrypted and never returned).
+
+```bash
+curl http://localhost:3000/api/keys
+```
+
+Response:
+```json
+{
+  "keys": [
+    {
+      "id": "uuid-here",
+      "provider": "openai",
+      "apiUrl": "https://api.openai.com/v1",
+      "createdAt": "2024-01-15T10:00:00.000Z",
+      "lastUsed": "2024-01-15T11:30:00.000Z",
+      "enabled": true,
+      "priority": 5
+    }
+  ]
+}
+```
+
+#### Add a New API Key (Multi-Key Mode)
+**POST** `/api/keys`
+
+Add a new API key to the multi-key management system.
+
+```bash
+curl -X POST http://localhost:3000/api/keys \
+  -H "Content-Type: application/json" \
+  -d '{
+    "provider": "openai",
+    "key": "sk-your-openai-key",
+    "apiUrl": "https://api.openai.com/v1",
+    "priority": 5
+  }'
+```
+
+Response:
+```json
+{
+  "message": "API key added successfully",
+  "keyId": "uuid-here",
+  "provider": "openai"
+}
+```
+
+#### Remove an API Key
+**DELETE** `/api/keys/:id`
+
+Remove an API key by its ID.
+
+```bash
+curl -X DELETE http://localhost:3000/api/keys/uuid-here
+```
+
+Response:
+```json
+{
+  "message": "API key removed successfully"
+}
+```
+
+#### Test an API Key
+**POST** `/api/keys/:id/test`
+
+Test an API key by making a simple API call.
+
+```bash
+curl -X POST http://localhost:3000/api/keys/uuid-here/test
+```
+
+Response:
+```json
+{
+  "success": true,
+  "provider": "openai",
+  "status": 200
+}
+```
+
+#### Get Available Providers and Models
+**GET** `/api/providers`
+
+Get all available AI providers with their models and specifications.
+
+```bash
+curl http://localhost:3000/api/providers
+```
+
+Response:
+```json
+[
+  {
+    "id": "openai",
+    "name": "OpenAI",
+    "models": [
+      { "name": "gpt-4.1", "maxTokens": 16000, "score": 150 },
+      { "name": "gpt-4", "maxTokens": 8000, "score": 140 },
+      { "name": "gpt-3.5-turbo", "maxTokens": 4000, "score": 100 }
+    ]
+  },
+  {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "models": [
+      { "name": "claude-3-opus-20240229", "maxTokens": 200000, "score": 150 },
+      { "name": "claude-3-sonnet-20240229", "maxTokens": 40000, "score": 120 },
+      { "name": "claude-3-haiku-20240307", "maxTokens": 100000, "score": 80 }
+    ]
+  }
+]
 ```
 
 ## JavaScript Client
@@ -245,7 +371,7 @@ await client.customizeDesktop({
   layout: DESKTOP_LAYOUTS.SINGLE_MONITOR,
   apps: ['vscode', 'terminal'],
   wallpaper: 'wallpaper.jpg'
-});
+};
 ```
 
 ## Error Responses

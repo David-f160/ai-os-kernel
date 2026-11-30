@@ -40,6 +40,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     flashBtn.disabled = true;
   }
 
+  // Auto-select the latest built image from output directory
+  const outputDir = window.electronAPI.remote ? 'output' : '../output';
+  try {
+    const images = await window.electronAPI.listOutputImages();
+    if (images.length > 0) {
+      // Auto-select the first (most recent) image
+      const image = images[0];
+      selectedImage = image.path;
+      selectedImagePath.textContent = `Selected: ${image.name}`;
+      selectedImagePath.className = 'hint';
+      flashBtn.disabled = false;
+      console.log(`Auto-selected image: ${image.name}`);
+    }
+  } catch (e) {
+    console.log('Could not auto-detect images:', e.message);
+  }
+
   // Select image file
   browseImageBtn.addEventListener('click', () => {
     imageFileInput.click();

@@ -215,6 +215,38 @@ ipcMain.handle('download-latest-image', async () => {
   return { success: true };
 });
 
+ipcMain.handle('list-output-images', async () => {
+  const outputDir = path.join(__dirname, '..', 'output');
+  const images = [];
+
+  if (!fs.existsSync(outputDir)) {
+    return images;
+  }
+
+  const files = fs.readdirSync(outputDir);
+  for (const file of files) {
+    const filePath = path.join(outputDir, file);
+    if (fs.statSync(filePath).isFile()) {
+      const ext = path.extname(file).toLowerCase();
+      if (ext === '.iso' || ext === '.img' || ext === '.dd') {
+        images.push({
+          name: file,
+          path: filePath
+        });
+      }
+    }
+  }
+
+  // Sort by modification time, newest first
+  images.sort((a, b) => {
+    const aStat = fs.statSync(a.path);
+    const bStat = fs.statSync(b.path);
+    return bStat.mtimeMs - aStat.mtimeMs;
+  });
+
+  return images;
+});
+
 function formatBytes(bytes) {
   if (bytes === 0) return '0 Bytes';
   const k = 1024;

@@ -1,0 +1,15 @@
+node_modules
+output
+installer/node_modules
+installer/dist
+*.iso
+*.img
+*.dd
+*.tar.gz
+*.log
+.DS_Store
+*.env
+*.key
+*.pem
+*.p12
+.Dockerfile.user*

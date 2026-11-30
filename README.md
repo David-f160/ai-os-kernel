@@ -155,16 +155,43 @@ All endpoints are available at `http://localhost:3000/api/`
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | /health | Health check |
-| GET | /hardware | Get hardware info |
-| GET | /ai/status | Get AI model status |
-| GET | /presets | Get available customization presets |
-| GET | /wifi/scan | Scan for WiFi networks |
-| POST | /wifi/connect | Connect to WiFi |
-| POST | /chat | Send message to AI (supports customization requests) |
-| POST | /key | Set API key |
-| POST | /preset/apply | Apply a preset configuration |
-| POST | /desktop/customize | Customize desktop layout directly |
+| GET | /api/health | Health check |
+| GET | /api/hardware | Get hardware info |
+| GET | /api/ai/status | Get AI model status |
+| GET | /api/presets | Get available customization presets |
+| GET | /api/wifi/scan | Scan for WiFi networks |
+| POST | /api/wifi/connect | Connect to WiFi |
+| POST | /api/chat | Send message to AI (supports customization requests) |
+| POST | /api/key | Set API key (backward compatible) |
+| POST | /api/keys | Add new API key (multi-key mode) |
+| GET | /api/keys | List all configured API keys |
+| DELETE | /api/keys/:id | Remove an API key |
+| POST | /api/keys/:id/test | Test an API key |
+| GET | /api/providers | Get available providers and models |
+| POST | /api/preset/apply | Apply a preset configuration |
+| POST | /api/desktop/customize | Customize desktop layout directly |
+
+### Multi-Key Encryption
+
+All API keys are encrypted using **AES-256-GCM** with **PBKDF2** key derivation (100,000 iterations). 
+
+When adding keys:
+```bash
+curl -X POST http://localhost:3000/api/keys \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "openai", "key": "sk-your-key-here", "apiUrl": "https://api.openai.com/v1", "priority": 5}'
+```
+
+### Company API Key Isolation
+
+When using a company API key, prompts are automatically encrypted before transmission:
+```bash
+curl -X POST http://localhost:3000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "process company data", "keyId": "key-uuid", "isCompany": true}'
+```
+
+See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for details.
 
 ## Hardware Requirements
 
@@ -246,3 +273,27 @@ This will:
 ## License
 
 ISC
+
+## Legal Documents
+
+This project includes comprehensive legal documentation:
+
+- **[Terms of Service](TERMS_OF_SERVICE.md)** - Usage terms, API key policies, liability limitations
+- **[Privacy Policy](PRIVACY_POLICY.md)** - Data handling, encryption guarantees (AES-256-GCM), GDPR/CCPA compliance
+- **[Disclaimer](DISCLAIMER.md)** - No warranty, AI limitations, third-party service disclaimers
+
+### Key Security Features
+
+- **Multi-Key Encryption** - All API keys encrypted with AES-256-GCM + PBKDF2 (100k iterations)
+- **Company API Key Isolation** - Prompts encrypted before transmission to protect company data
+- **AI Tampering Protection** - Core system files protected from AI modifications
+
+## Windows Installer
+
+A GUI installer for Windows that flashes AI OS to USB drives:
+
+- **Location**: `installer/` directory
+- **Features**: USB auto-detection, username/password setup, progress tracking
+- **Build**: `cd installer && npm install && npm run build:portable`
+
+See [INSTALLER_BUILD.md](INSTALLER_BUILD.md) for detailed build instructions.

@@ -1,0 +1,26 @@
+services:
+  ai-os-kernel:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app
+    environment:
+      - NODE_ENV=development
+    # Allow Docker to access the host's USB devices for testing USB writes
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    # Capabilities for network and device access
+    cap_add:
+      - NET_ADMIN
+    restart: unless-stopped
+
+  # Optional: SSH access for advanced debugging
+  ssh:
+    image: alpine:latest
+    ports:
+      - "2222:22"
+    volumes:
+      - .:/app
+    command: sshd -D
+    restart: unless-stopped
