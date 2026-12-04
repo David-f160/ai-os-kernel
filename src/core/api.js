@@ -26,7 +26,9 @@ export function initAPI(app, systemState) {
   });
 
   // AI status endpoint — includes which backend is actually answering:
-  // 'ollama' for a real local model, 'mock' when Ollama is not running.
+  // 'cloud' for a cloud provider, 'ollama' for a real local model,
+  // 'mock' when Ollama is not running. cloudConfigured is a boolean
+  // only — the key value (or any prefix of it) is never exposed.
   app.get('/api/ai/status', (req, res) => {
     const info = systemState.ai?.getInfo?.() || null;
     res.json({
@@ -35,9 +37,13 @@ export function initAPI(app, systemState) {
       type: info?.type || null,
       size: info?.size ?? null,
       version: systemState.ai?.version || null,
+      mode: info?.mode || 'hybrid',
       backend: info?.backend || 'mock',
       ollamaHost: info?.host || null,
-      ollamaReachable: info?.ollamaReachable ?? false
+      ollamaReachable: info?.ollamaReachable ?? false,
+      cloudConfigured: info?.cloudConfigured ?? false,
+      cloudProvider: info?.cloudProvider || null,
+      cloudModel: info?.cloudModel || null
     });
   });
 
@@ -139,16 +145,8 @@ export function initAPI(app, systemState) {
       return res.status(400).json({ error: 'message is required' });
     }
 
-    // Get best available AI model
-    let aiModel = systemState.ai;
-    let selectedKey = null;
-
-    if (systemState.keyManager && systemState.keyManager.initialized) {
-      selectedKey = await systemState.keyManager.getBestKey({ message });
-      if (selectedKey && selectedKey.provider !== 'local') {
-        // Use remote API key
-      }
-    }
+    // Get the AI engine — the hybrid engine decides cloud vs local.
+    const aiModel = systemState.ai;
 
     try {
       // Check if message is about personalization
@@ -177,40 +175,30 @@ export function initAPI(app, systemState) {
           type: 'personalization'
         };
       } else {
-        // Regular chat - encrypt data for company API keys
-        if (selectedKey?.key && selectedKey.provider !== 'local') {
-          // Company key detected - encrypt the prompt
-          if (systemState.privacyAI) {
-            const privacyResult = await systemState.privacyAI.evaluatePrivacy('ai_request', message);
-            if (!privacyResult?.approved) {
-              return res.status(403).json({ error: 'Privacy policy violation' });
-            }
-
-            const encrypted = await systemState.privacyAI.encryptData(message);
-            console.log('[API] Prompt encrypted for company API');
-
-            response = {
-              text: "Response processed securely",
-              encrypted: encrypted.encrypted,
-              type: 'encrypted'
-            };
-          } else {
-            response = { text: 'Privacy layer unavailable for company key', type: 'error' };
-          }
+        // Regular chat goes through the hybrid engine. It routes
+        // cloud-vs-local itself (scrubbing sensitive prompts and keeping
+        // them local), so this handler must not second-guess it — and
+        // must never send a prompt to the cloud directly.
+        if (aiModel && aiModel.chat) {
+          const text = await aiModel.chat(message);
+          const meta = aiModel.lastResult || {};
+          response = {
+            text,
+            type: 'chat',
+            backend: meta.backend || aiModel.getInfo?.().backend || 'mock',
+            mode: meta.mode || aiModel.getInfo?.().mode || 'hybrid',
+            scrubbed: meta.scrubbed ?? false
+          };
         } else {
-          // Local model or no key - direct processing
-          if (aiModel && aiModel.chat) {
-            const text = await aiModel.chat(message);
-            response = { text, type: 'chat' };
-          } else {
-            response = { text: "AI model not available", type: 'error' };
-          }
+          response = { text: 'AI model not available', type: 'error' };
         }
       }
 
       res.json({ response });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      // Hybrid engine errors carry a status (403 sensitive, 503 no cloud
+      // key / cloud down in cloud mode); anything else is a 500.
+      res.status(error.status || 500).json({ error: error.message });
     }
   });
 
@@ -357,6 +345,10 @@ export function initAPI(app, systemState) {
         priority: priority || 5
       });
 
+      // A newly added key takes effect immediately — refresh the hybrid
+      // engine's cloud config so the next chat can use it without a restart.
+      try { await systemState.ai?.refreshCloudConfig?.(); } catch { /* status only */ }
+
       res.json({
         message: 'API key added successfully',
         keyId,
@@ -381,6 +373,7 @@ export function initAPI(app, systemState) {
         return res.status(404).json({ error: 'Key not found' });
       }
       await systemState.keyManager.removeKey(id);
+      try { await systemState.ai?.refreshCloudConfig?.(); } catch { /* status only */ }
       res.json({ message: 'API key removed successfully' });
     } catch (error) {
       if (error.message === 'Key not found') {
