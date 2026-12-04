@@ -49,6 +49,69 @@ one to set. Keys encrypted under the old fixed salt / default master key
 cannot be decrypted after this change — re-add them with `POST /api/keys`
 once the kernel is running.
 
+## 🤖 Real AI with Ollama (not a mock)
+
+Out of the box the kernel talks to a **real local model through
+[Ollama](https://ollama.com)** — free, open source, runs on your own PC
+(CPU or Nvidia GPU), no cloud, no API key needed for the model itself.
+
+### 1. Install Ollama
+
+```bash
+# Windows / macOS — download the installer from https://ollama.com/download
+# Linux
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+### 2. Pull a model that fits your RAM
+
+The kernel picks one automatically based on your RAM, so you can just
+run it and it will download the right one — or pull it yourself first:
+
+| Your RAM | Model the kernel picks | Approx. download |
+|----------|------------------------|------------------|
+| < 8 GB   | `llama3.2:1b`          | ~1.3 GB          |
+| 8–15 GB  | `llama3.2:3b`          | ~2 GB            |
+| 16–63 GB | `llama3.1:8b`          | ~4.7 GB          |
+| 64 GB+   | `llama3.3:70b`         | ~43 GB           |
+
+```bash
+ollama pull llama3.2:3b   # example for an 8GB machine
+```
+
+The 70B model is only ever picked on a 64GB+ machine — the old picker
+could recommend it on a 16GB machine, which would never have loaded.
+
+### 3. Run the kernel — it finds Ollama by itself
+
+```bash
+export AI_OS_MASTER_KEY=$(openssl rand -hex 32)
+export AI_OS_ENCRYPTION_KEY=$(openssl rand -hex 32)
+npm start
+```
+
+Optional overrides:
+
+```bash
+export OLLAMA_HOST=http://localhost:11434   # default; point at another PC if Ollama runs there
+export OLLAMA_MODEL=qwen2.5:7b              # use a different model instead of the auto-pick
+export OLLAMA_AUTO_PULL=0                   # don't auto-download a missing model
+```
+
+### 4. Check which backend you are actually on
+
+```bash
+curl http://localhost:3000/api/ai/status
+```
+
+- `"backend": "ollama", "ollamaReachable": true` — real local model answering.
+- `"backend": "mock", "ollamaReachable": false` — Ollama is not running.
+  The kernel still boots and answers, but the replies are canned mock
+  text that says so. Fix it with: start Ollama (`ollama serve`), then
+  `ollama pull <model>` from the table above, then restart the kernel.
+  If the model is missing and auto-pull is on, the kernel downloads it
+  itself on first boot and logs the download.
+
 ## 🚀 Create Bootable USB/ISO (Bare Metal Boot)
 
 **This creates a REAL bootable operating system** that runs without any host OS!
@@ -224,7 +287,7 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 - [x] System command execution
 - [x] **Bootable USB/ISO creation (bare metal boot)**
 - [ ] Docker containerization
-- [ ] Local AI inference engine
+- [x] Local AI inference engine (Ollama-backed, with mock fallback)
 - [ ] Mobile app companion
 - [ ] Plugin system
 - [ ] Cross-platform support (Windows, macOS, Linux)
