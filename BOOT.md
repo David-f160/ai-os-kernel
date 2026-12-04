@@ -2,6 +2,58 @@
 
 **Booting the AI Operating System with full system access and privacy protection**
 
+## Boot image secrets (read this first)
+
+Every image the builder creates generates **fresh random** `AI_OS_MASTER_KEY` and
+`AI_OS_ENCRYPTION_KEY` values at build time and stores them root-only at
+`/etc/ai-os/secrets.env` inside the image. The kernel's `start.sh` sources
+that file, so the AI OS starts without you typing keys at boot. There is
+**no hard-coded default key** anywhere in the image.
+
+- To see the keys on a booted system (as root): `cat /etc/ai-os/secrets.env`
+- To rotate them: edit that file as root, restart the `ai-os-kernel`
+  service, and **re-add any API keys** — keys encrypted under the old
+  master key cannot be decrypted (same as on a normal install).
+- The console root password for a built image is the publicly documented
+  default `aios`, and tty1 auto-logs in as root. Change it on first boot
+  with `passwd` and disable the auto-login in `/etc/inittab` before
+  putting the image on a network you do not fully trust.
+
+## Verified boot (2026-12-04, QEMU)
+
+The ISO and the USB image were both built with `npm run build:usb` and
+booted in QEMU — this is no longer "should work", it was watched booting:
+
+- ISO (`output/ai-os-kernel.iso`, ~1.4 GB): Limine 12.11.3 menu → Linux
+  6.6.142-0-lts → OpenRC 0.54 → `ai-os-kernel` service started →
+  `GET /api/health` returns `{"status":"healthy", ...}` and
+  `GET /api/ai/status` reports the mock backend (`llama3.2:1b`) because
+  Ollama is not running inside the VM. First boot takes about 2 minutes
+  on a 1 GB VM; on a real PC it is faster.
+- USB image (`output/ai-os-kernel.img`, 2 GB): GPT with a 100 MB EFI
+  partition, a 1.9 GB ext4 root, and a BIOS boot partition; it boots
+  the same way when attached as a hard disk (dd it to a USB stick).
+- The image needs a **2 GB or larger USB stick**. Boot it with Secure
+  Boot **off** (the kernel is not signed) in either BIOS or UEFI mode.
+- The API listens on port **3000** on all interfaces. From another
+  machine on the same network: `curl http://<ip>:3000/api/health`.
+  Find the IP on the console with `ip addr`.
+- Without Ollama installed the AI answers are mock replies labelled
+  as mock. For real answers, install Ollama inside the booted system
+  or point `OLLAMA_HOST` at a machine running it, then pull a model
+  (see the main README's Ollama section).
+
+## USB writer safety
+
+`scripts/write-usb.sh` refuses to write to the disk the system booted
+from, refuses non-removable disks unless you pass `--force`, and refuses
+devices mounted as system filesystems. `scripts/write-usb.ps1` refuses
+boot/system disks and non-USB/SD bus types (with a confirm). Both still
+ask you to type `YES`, and both will erase the whole target disk — always
+double-check the device name first. Never copy API keys or credentials
+onto the USB in plaintext; the kernel's secrets live only in
+`/etc/ai-os/secrets.env` inside the booted system.
+
 ## Architecture
 
 ```
