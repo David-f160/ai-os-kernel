@@ -1,26 +1,35 @@
 /**
  * Local AI Inference Engine
  *
- * Runs AI model inference locally using WebGPU/ WebAssembly or fallback CPU.
- * Supports the tiered model selection based on hardware capabilities.
+ * Runs AI model inference locally via Ollama (https://ollama.com).
+ * Picks a model that fits the machine's RAM, talks to Ollama's HTTP API,
+ * and falls back to a clearly-labelled mock model when Ollama is not
+ * reachable — it never pretends the mock is a real model.
+ *
+ * Env vars:
+ *   OLLAMA_HOST       Ollama server URL (default http://localhost:11434)
+ *   OLLAMA_MODEL      Override the auto-picked model tag (e.g. qwen2.5:7b)
+ *   OLLAMA_AUTO_PULL  Set to '0' to skip auto-downloading a missing model
+ *   OLLAMA_TIMEOUT_MS Chat request timeout in ms (default 120000)
  */
 
-import { hardwareInfo, getRecommendedModel } from '../hardware/detector.js';
-import { existsSync } from 'node:fs';
+import { hardwareInfo, getOllamaModel } from '../hardware/detector.js';
 
-const MODEL_DIR = 'models';
-const MODEL_URLS = {
-  'llama-3-70b': 'https://huggingface.co/bnb/Meta-Llama-3-70B-GGUF/resolve/main/llama-3-70b.Q4_K_M.gguf',
-  'llama-3-8b': 'https://huggingface.co/bnb/Meta-Llama-3-8B-GGUF/resolve/main/llama-3-8b.Q4_K_M.gguf',
-  'llama-3-1b': 'https://huggingface.co/bnb/Meta-Llama-3-1B-GGUF/resolve/main/llama-3-1b.Q4_K_M.gguf',
-  'phi-2': 'https://huggingface.co/microsoft/phi-2-GGUF/resolve/main/phi-2.Q4_K_M.gguf'
-};
+const DEFAULT_OLLAMA_HOST = 'http://localhost:11434';
+const DEFAULT_TIMEOUT_MS = 120000;
+const PULL_TIMEOUT_MS = 30 * 60 * 1000; // model downloads can be slow
 
 export class LocalAIEngine {
-  constructor() {
+  constructor(options = {}) {
     this.model = null;
     this.hardware = null;
     this.isModelLoaded = false;
+    this.backend = 'mock';
+    this.ollamaReachable = false;
+    this.ollamaHost = (options.host || process.env.OLLAMA_HOST || DEFAULT_OLLAMA_HOST).replace(/\/$/, '');
+    this.modelOverride = options.model || process.env.OLLAMA_MODEL || null;
+    this.autoPull = options.autoPull ?? process.env.OLLAMA_AUTO_PULL !== '0';
+    this.timeoutMs = options.timeoutMs || Number(process.env.OLLAMA_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
   }
 
   /**
@@ -44,53 +53,168 @@ export class LocalAIEngine {
   }
 
   /**
-   * Load the appropriate AI model based on hardware capabilities
+   * Load the appropriate AI model based on hardware capabilities.
+   * Tries Ollama first; falls back to the mock model when Ollama is
+   * unreachable or the model cannot be obtained.
    */
   async loadModel() {
-    const recommended = getRecommendedModel(this.hardware);
+    const picked = getOllamaModel(this.hardware);
+    const modelSpec = this.modelOverride
+      ? { type: 'custom', model: this.modelOverride, size: null, description: `Model selected via OLLAMA_MODEL (${this.modelOverride})` }
+      : picked;
 
-    console.log(`   Loading ${recommended.model} (${recommended.type})...`);
-    console.log(`   Size: ${recommended.size} MB - ${recommended.description}`);
-
-    const modelPath = `${MODEL_DIR}/${recommended.model.toLowerCase().replace(/[^a-z0-9]/g, '-')}.gguf`;
+    console.log(`   Picked model: ${modelSpec.model} (${modelSpec.type}) for ${this.hardware.ram}GB RAM`);
+    if (modelSpec.size) console.log(`   Size: ~${Math.round(modelSpec.size / 1024 * 10) / 10} GB - ${modelSpec.description}`);
 
     try {
-      // Check if model exists locally
-      if (typeof window !== 'undefined' && window.electronAPI) {
-        // Electron environment - check if model file exists (no shell)
-        if (existsSync(modelPath)) {
-          console.log('✅ Model found locally');
-          this.model = await this.loadGGUFModel(modelPath, recommended);
-        } else {
-          console.log('⚠️  Model not found locally, would need to download');
-          this.model = this.createMockModel(recommended);
-        }
-      } else {
-        // Browser environment - mock model
-        console.log('🔧 Browser environment: using mock AI model');
-        this.model = this.createMockModel(recommended);
+      const available = await this.checkOllama(modelSpec.model);
+      if (available) {
+        this.model = this.createOllamaModel(modelSpec);
+        this.backend = 'ollama';
+        this.isModelLoaded = true;
+        console.log(`   ✅ Real AI ready via Ollama (${modelSpec.model})`);
+        return this.model;
       }
-
-      this.isModelLoaded = true;
-      return this.model;
-
     } catch (error) {
-      console.error('❌ Failed to load model:', error.message);
-      this.model = this.createMockModel(recommended);
-      this.isModelLoaded = true;
-      return this.model;
+      console.error(`   ⚠️  Ollama check failed: ${error.message}`);
     }
+
+    // Fallback: mock model, labelled as such.
+    if (!this.ollamaReachable) {
+      console.log(`   Ollama not reachable at ${this.ollamaHost} — using mock AI, start Ollama to get real answers`);
+    } else {
+      console.log(`   Using mock AI model (Ollama reachable, model ${modelSpec.model} unavailable)`);
+    }
+    this.model = this.createMockModel(modelSpec);
+    this.backend = 'mock';
+    this.isModelLoaded = true;
+    return this.model;
   }
 
   /**
-   * Load a GGUF model (native or fallback)
+   * Check Ollama is reachable and whether the model is already installed.
+   * Downloads the model first (unless auto-pull is off) when it is missing.
+   * Returns true when the model is ready to chat with.
+   */
+  async checkOllama(modelTag) {
+    let tags;
+    try {
+      const res = await fetch(`${this.ollamaHost}/api/tags`, {
+        signal: AbortSignal.timeout(5000)
+      });
+      if (!res.ok) throw new Error(`Ollama returned HTTP ${res.status}`);
+      tags = await res.json();
+    } catch (error) {
+      // Distinguish "server is down" from other failures for the log line.
+      this.ollamaReachable = false;
+      if (error.name === 'TimeoutError' || error.cause?.code === 'ECONNREFUSED' || error.message.includes('fetch failed')) {
+        return false;
+      }
+      throw error;
+    }
+
+    this.ollamaReachable = true;
+    const installed = (tags.models || []).map(m => m.name);
+    if (installed.includes(modelTag) || installed.includes(`${modelTag}:latest`)) {
+      console.log(`   Ollama reachable at ${this.ollamaHost}, model ${modelTag} installed`);
+      return true;
+    }
+
+    console.log(`   Ollama reachable, but model ${modelTag} is not installed`);
+    if (!this.autoPull) {
+      console.log(`   Auto-pull is off (OLLAMA_AUTO_PULL=0) — run: ollama pull ${modelTag}`);
+      return false;
+    }
+
+    console.log(`   📥 Downloading ${modelTag} via Ollama (this can take a few minutes, ~${this.estimateDownloadSize(modelTag)})...`);
+    const pullRes = await fetch(`${this.ollamaHost}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: modelTag, stream: false }),
+      signal: AbortSignal.timeout(PULL_TIMEOUT_MS)
+    });
+    if (!pullRes.ok) {
+      const body = await pullRes.text().catch(() => '');
+      throw new Error(`Ollama pull failed: HTTP ${pullRes.status}${body ? ` — ${body.slice(0, 200)}` : ''}`);
+    }
+    console.log(`   ✅ Downloaded ${modelTag}`);
+    return true;
+  }
+
+  estimateDownloadSize(modelTag) {
+    if (modelTag.includes('70b')) return '43GB';
+    if (modelTag.includes(':8b') || modelTag.includes('8b')) return '5GB';
+    if (modelTag.includes(':3b') || modelTag.includes('3b')) return '2GB';
+    if (modelTag.includes(':1b') || modelTag.includes('1b')) return '1.3GB';
+    return 'a few GB';
+  }
+
+  /**
+   * Create a model backed by a real Ollama server.
+   */
+  createOllamaModel(modelSpec) {
+    const host = this.ollamaHost;
+    const timeoutMs = this.timeoutMs;
+    const hardwareScore = this.hardware?.score || 0;
+
+    return {
+      model: modelSpec.model,
+      type: modelSpec.type,
+      size: modelSpec.size,
+      description: modelSpec.description,
+      backend: 'ollama',
+      host,
+      loaded: true,
+
+      chat: async function(message) {
+        const res = await fetch(`${host}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: modelSpec.model,
+            messages: [{ role: 'user', content: message }],
+            stream: false
+          }),
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+        if (!res.ok) {
+          const body = await res.text().catch(() => '');
+          throw new Error(`Ollama chat failed: HTTP ${res.status}${body ? ` — ${body.slice(0, 200)}` : ''}`);
+        }
+        const data = await res.json();
+        const text = data.message?.content;
+        if (typeof text !== 'string' || !text) {
+          throw new Error('Ollama returned an empty response');
+        }
+        return text;
+      },
+
+      cleanup: function() {
+        console.log(`   Unloading Ollama model ${this.model}`);
+        this.loaded = false;
+        this.model = null;
+      },
+
+      getInfo: function() {
+        return {
+          model: this.model,
+          type: this.type,
+          size: this.size,
+          hardwareScore,
+          loaded: this.loaded,
+          backend: 'ollama',
+          host,
+          ollamaReachable: true
+        };
+      }
+    };
+  }
+
+  /**
+   * Load a GGUF model (legacy Electron path — kept for compatibility).
+   * The Ollama engine above is the real local-inference path now.
    */
   async loadGGUFModel(modelPath, modelSpec) {
-    // In production, this would use:
-    // - WebGPU for GPU acceleration
-    // - WebAssembly for CPU inference
-    // - GGUF.js or similar library
-
     // Capture the hardware score in a closure: inside the returned
     // object, `this` is the model object, not the engine, so
     // `this.hardware` would always be undefined (score 0).
@@ -103,6 +227,7 @@ export class LocalAIEngine {
       size: modelSpec.size,
       path: modelPath,
       loaded: true,
+      backend: 'mock',
 
       chat: async function(message) {
         // Mock response based on model type
@@ -131,32 +256,40 @@ export class LocalAIEngine {
           type: this.type,
           size: this.size,
           hardwareScore,
-          loaded: this.loaded
+          loaded: this.loaded,
+          backend: 'mock',
+          ollamaReachable: false
         };
       }
     };
   }
 
   /**
-   * Create a mock AI model for demonstration/fallback
+   * Create a mock AI model for demonstration/fallback.
+   * Clearly labelled mock — never presented as a real model.
    */
   createMockModel(modelSpec) {
-    const modelName = modelSpec.model.replace(/-\d+b/gi, '');
+    const modelName = modelSpec.model.replace(/-\d+b/gi, '').replace(/:.*$/, '');
     // See loadGGUFModel: capture the score in a closure, not via `this`.
     const hardwareScore = this.hardware?.score || 0;
+    const host = this.ollamaHost;
+    const ollamaReachable = this.ollamaReachable;
 
     return {
       model: modelSpec.model,
       type: modelSpec.type,
       size: modelSpec.size,
       description: modelSpec.description,
+      backend: 'mock',
+      host,
+      loaded: true,
 
       chat: async function(message) {
         // Simulate realistic response time based on model size
-        const baseTime = Math.max(100, (this.size / 1000) * 100);
+        const baseTime = Math.max(100, ((this.size || 1000) / 1000) * 100);
         await new Promise(resolve => setTimeout(resolve, baseTime + Math.random() * 500));
 
-        return `[${modelName}] I received: "${message}" - Responding locally with ${modelName} (${Math.round(this.size/1024)}GB model).`;
+        return `[${modelName} — mock] I received: "${message}" - Responding locally with ${modelName} (${this.size ? Math.round(this.size / 1024) : '?'}GB model). Start Ollama for real answers.`;
       },
 
       cleanup: function() {
@@ -169,7 +302,10 @@ export class LocalAIEngine {
           type: this.type,
           size: this.size,
           hardwareScore,
-          loaded: this.isModelLoaded
+          loaded: true,
+          backend: 'mock',
+          host,
+          ollamaReachable
         };
       }
     };
@@ -186,13 +322,23 @@ export class LocalAIEngine {
   }
 
   /**
-   * Get model information
+   * Get model information, including which backend is actually in use.
    */
   getInfo() {
     if (!this.model) {
-      return { model: 'none', type: 'none', size: 0, hardwareScore: this.hardware?.score || 0 };
+      return {
+        model: 'none', type: 'none', size: 0,
+        hardwareScore: this.hardware?.score || 0,
+        backend: 'mock', host: this.ollamaHost, ollamaReachable: false
+      };
     }
-    return this.model.getInfo();
+    const info = this.model.getInfo();
+    return {
+      ...info,
+      backend: this.backend,
+      host: this.ollamaHost,
+      ollamaReachable: this.ollamaReachable
+    };
   }
 
   /**
@@ -204,6 +350,7 @@ export class LocalAIEngine {
     }
     this.model = null;
     this.isModelLoaded = false;
+    this.backend = 'mock';
     console.log('🧹 AI model unloaded');
   }
 }
@@ -211,8 +358,11 @@ export class LocalAIEngine {
 /**
  * Factory function to create and initialize the AI engine
  */
-export async function createAIEngine() {
-  const engine = new LocalAIEngine();
+export async function createAIEngine(options = {}) {
+  const engine = new LocalAIEngine(options);
   await engine.initialize();
   return engine;
 }
+
+// Re-export for tests / callers that only need the picker.
+export { getOllamaModel } from '../hardware/detector.js';
