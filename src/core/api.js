@@ -25,7 +25,8 @@ export function initAPI(app, systemState) {
     });
   });
 
-  // AI status endpoint
+  // AI status endpoint — includes which backend is actually answering:
+  // 'ollama' for a real local model, 'mock' when Ollama is not running.
   app.get('/api/ai/status', (req, res) => {
     const info = systemState.ai?.getInfo?.() || null;
     res.json({
@@ -33,7 +34,10 @@ export function initAPI(app, systemState) {
       model: info?.model || null,
       type: info?.type || null,
       size: info?.size ?? null,
-      version: systemState.ai?.version || null
+      version: systemState.ai?.version || null,
+      backend: info?.backend || 'mock',
+      ollamaHost: info?.host || null,
+      ollamaReachable: info?.ollamaReachable ?? false
     });
   });
 
