@@ -49,7 +49,8 @@ async function initialize() {
     const aiInfo = systemState.ai.getInfo();
     console.log(`   Model: ${aiInfo.model}`);
     console.log(`   Type: ${aiInfo.type}`);
-    console.log(`   Size: ${aiInfo.size} MB`);
+    console.log(`   Size: ${aiInfo.size ? aiInfo.size + ' MB' : 'n/a'}`);
+    console.log(`   Backend: ${aiInfo.backend}${aiInfo.backend === 'ollama' ? ` (${aiInfo.host})` : ' — start Ollama for real answers'}`);
 
     // 2.5 Initialize API key manager — required; fail loudly if the
     // master passphrase (AI_OS_MASTER_KEY) is not configured, instead of
