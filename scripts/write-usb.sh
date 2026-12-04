@@ -25,6 +25,30 @@ echo "========================="
 echo "Device: $DEVICE"
 echo "Image:  $IMAGE"
 echo ""
+# Safety checks: refuse anything that is not a block device, refuse
+# the disk the system booted from, and refuse non-removable disks
+# unless --force is given. The old script's only protection was the
+# YES prompt — a typo like /dev/sda could wipe the system disk.
+if [ ! -b "$DEVICE" ]; then
+    echo "Error: $DEVICE is not a block device."
+    exit 1
+fi
+ROOT_DEV=$(findmnt -n -o SOURCE / 2>/dev/null | sed 's/[0-9]*$//')
+if [ -n "$ROOT_DEV" ] && [ "$(readlink -f "$DEVICE")" = "$(readlink -f "$ROOT_DEV")" ]; then
+    echo "Error: $DEVICE is the disk this system booted from. Refusing to erase it."
+    exit 1
+fi
+DEV_NAME=$(basename "$(readlink -f "$DEVICE")")
+if [ -f "/sys/block/$DEV_NAME/removable" ] && [ "$(cat "/sys/block/$DEV_NAME/removable")" != "1" ] && [ "$3" != "--force" ]; then
+    echo "Error: $DEVICE does not look like a removable USB device."
+    echo "If you are sure, re-run with --force as the third argument."
+    exit 1
+fi
+if findmnt -n -o TARGET "$DEVICE" 2>/dev/null | grep -qE '^/(home)?$'; then
+    echo "Error: $DEVICE (or a partition on it) is mounted as a system filesystem."
+    exit 1
+fi
+
 echo "⚠️  THIS WILL ERASE ALL DATA ON $DEVICE"
 read -p "Type 'YES' to continue: " confirm
 if [ "$confirm" != "YES" ]; then
@@ -33,7 +57,7 @@ if [ "$confirm" != "YES" ]; then
 fi
 
 # Unmount any mounted partitions
-for part in ${DEVICE}*; do
+for part in "${DEVICE}"*; do
     umount "$part" 2>/dev/null || true
 done
 
