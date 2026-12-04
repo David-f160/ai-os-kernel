@@ -14,6 +14,8 @@ import { createAIEngine } from '../ai/inference.js';
 import { initNetwork } from '../network/manager.js';
 import { initAPI } from './api.js';
 import { pluginManager } from '../plugins/index.js';
+import KeyManager from '../security/key-manager.js';
+import { PrivacyAI, SECURITY_LEVEL } from '../security/privacy-ai.js';
 
 const app = express();
 const PORT = process.env.AI_OS_PORT || 3000;
@@ -23,7 +25,9 @@ let systemState = {
   ai: null,
   network: null,
   hardware: null,
-  apiKey: null
+  apiKey: null,
+  keyManager: null,
+  privacyAI: null
 };
 
 async function initialize() {
@@ -46,6 +50,22 @@ async function initialize() {
     console.log(`   Model: ${aiInfo.model}`);
     console.log(`   Type: ${aiInfo.type}`);
     console.log(`   Size: ${aiInfo.size} MB`);
+
+    // 2.5 Initialize API key manager — required; fail loudly if the
+    // master passphrase (AI_OS_MASTER_KEY) is not configured, instead of
+    // booting with key management silently disabled.
+    console.log('\n🔑 Initializing API key manager...');
+    systemState.keyManager = new KeyManager();
+    await systemState.keyManager.initialize();
+
+    // 2.6 Initialize privacy AI security layer
+    console.log('\n🛡️ Initializing privacy AI...');
+    systemState.privacyAI = new PrivacyAI({
+      level: SECURITY_LEVEL.ENHANCED,
+      encryptionKey: process.env.AI_OS_ENCRYPTION_KEY || null,
+      multiKeyManager: systemState.keyManager
+    });
+    await systemState.privacyAI.initialize();
 
     // 3. Initialize networking
     console.log('\n📶 Initializing network...');

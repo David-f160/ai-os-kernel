@@ -11,6 +11,7 @@
 import express from 'express';
 import { personalize, PRESETS } from '../personalization/personalizer.js';
 import { hardwareInfo } from '../hardware/detector.js';
+import { PROVIDERS } from '../security/key-manager.js';
 
 export function initAPI(app, systemState) {
   app.use(express.json());
@@ -26,9 +27,12 @@ export function initAPI(app, systemState) {
 
   // AI status endpoint
   app.get('/api/ai/status', (req, res) => {
+    const info = systemState.ai?.getInfo?.() || null;
     res.json({
       status: systemState.ai ? 'running' : 'stopped',
-      model: systemState.ai?.model || null,
+      model: info?.model || null,
+      type: info?.type || null,
+      size: info?.size ?? null,
       version: systemState.ai?.version || null
     });
   });
@@ -59,60 +63,76 @@ export function initAPI(app, systemState) {
     }
   });
 
-  // Validate API key (supports multiple keys)
+  // True when any credential exists at all (single key or multi-key).
+  // Used for the first-run bootstrap: with no key configured yet, the
+  // key-management endpoints stay open so the first key can be created.
+  // Once any key exists, auth is required everywhere below.
+  async function hasAnyKey() {
+    if (systemState.apiKey) return true;
+    if (systemState.keyManager?.initialized) {
+      const keys = await systemState.keyManager.getAllKeys();
+      return keys.length > 0;
+    }
+    return false;
+  }
+
+  // Validate API key (supports multiple keys). Accepts the key in the JSON
+  // body, the query string, or the x-api-key header (GETs have no body).
+  // On a fresh install with no key configured yet, requests pass through
+  // so the first key can be set; see hasAnyKey().
   async function validateApiKey(req, res, next) {
-    const { apiKey, keyId } = req.body;
+    const apiKey = req.body?.apiKey || req.query?.apiKey || req.headers['x-api-key'];
+    const keyId = req.body?.keyId || req.query?.keyId;
 
     if (!apiKey) {
-      return res.status(401).json({ error: 'API key required' });
+      if (await hasAnyKey()) {
+        return res.status(401).json({ error: 'API key required' });
+      }
+      return next();
     }
 
-    // Single key mode (backward compatible)
-    if (!keyId && systemState.apiKey) {
-      if (apiKey === systemState.apiKey) {
-        next();
-        return;
-      }
-      return res.status(401).json({ error: 'Invalid API key' });
+    // Single key mode (backward compatible) — a match passes; otherwise
+    // fall through to the multi-key check instead of rejecting outright,
+    // so a valid multi-key still works when a single key is also set.
+    if (!keyId && systemState.apiKey && apiKey === systemState.apiKey) {
+      return next();
     }
 
     // Multi-key mode
-    if (systemState.keyManager) {
+    if (systemState.keyManager?.initialized) {
       const keys = await systemState.keyManager.getAllKeys();
       const validKey = keys.find(k => k.id === keyId && k.key === apiKey && k.enabled);
       if (validKey) {
-        next();
-        return;
+        return next();
+      }
+      // A key with no keyId matches any enabled key with that value
+      if (!keyId) {
+        const anyMatch = keys.find(k => k.key === apiKey && k.enabled);
+        if (anyMatch) {
+          return next();
+        }
       }
     }
 
     return res.status(401).json({ error: 'Invalid API key' });
   }
 
+  // Auth is required once any key exists; on a fresh install (no keys yet)
+  // the request passes through so the first key can be created.
+  async function requireAuthOnceConfigured(req, res, next) {
+    if (await hasAnyKey()) {
+      return validateApiKey(req, res, next);
+    }
+    return next();
+  }
+
   // AI chat endpoint with system customization and multi-key support
-  app.post('/api/chat', async (req, res) => {
+  app.post('/api/chat', validateApiKey, async (req, res) => {
     const { message, apiKey, keyId, context } = req.body;
 
-    // Validate API key
-    if (!apiKey) {
-      return res.status(401).json({ error: 'API key required' });
-    }
-
-    // Single key mode (backward compatible)
-    if (!keyId && systemState.apiKey) {
-      if (apiKey !== systemState.apiKey) {
-        return res.status(401).json({ error: 'Invalid API key' });
-      }
-    } else if (systemState.keyManager) {
-      // Multi-key validation
-      const keys = await systemState.keyManager.getAllKeys();
-      const validKey = keys.find(k => (k.id === keyId || true) && k.key === apiKey && k.enabled);
-      if (!validKey) {
-        // Fall back to default key
-        if (systemState.apiKey && apiKey !== systemState.apiKey) {
-          return res.status(401).json({ error: 'Invalid API key' });
-        }
-      }
+    // A message is required — never call .toLowerCase() on undefined.
+    if (typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'message is required' });
     }
 
     // Get best available AI model
@@ -137,10 +157,13 @@ export function initAPI(app, systemState) {
       let response;
 
       if (isCustomizationRequest) {
-        // Handle personalization request - with company data isolation
-        const privacyResult = await systemState.privacyAI?.evaluatePrivacy('ai_request', message);
-        if (!privacyResult?.approved && systemState.privacyAI?.level !== 'basic') {
-          return res.status(403).json({ error: 'Privacy policy violation', reason: privacyResult.reason });
+        // Handle personalization request - with company data isolation.
+        // Only enforced when the privacy layer is actually running.
+        if (systemState.privacyAI) {
+          const privacyResult = await systemState.privacyAI.evaluatePrivacy('ai_request', message);
+          if (!privacyResult?.approved && systemState.privacyAI.level !== 'basic') {
+            return res.status(403).json({ error: 'Privacy policy violation', reason: privacyResult.reason });
+          }
         }
 
         const personalizationResult = await personalize(message, context);
@@ -153,23 +176,28 @@ export function initAPI(app, systemState) {
         // Regular chat - encrypt data for company API keys
         if (selectedKey?.key && selectedKey.provider !== 'local') {
           // Company key detected - encrypt the prompt
-          const privacyResult = await systemState.privacyAI?.evaluatePrivacy('ai_request', message);
-          if (!privacyResult?.approved) {
-            return res.status(403).json({ error: 'Privacy policy violation' });
+          if (systemState.privacyAI) {
+            const privacyResult = await systemState.privacyAI.evaluatePrivacy('ai_request', message);
+            if (!privacyResult?.approved) {
+              return res.status(403).json({ error: 'Privacy policy violation' });
+            }
+
+            const encrypted = await systemState.privacyAI.encryptData(message);
+            console.log('[API] Prompt encrypted for company API');
+
+            response = {
+              text: "Response processed securely",
+              encrypted: encrypted.encrypted,
+              type: 'encrypted'
+            };
+          } else {
+            response = { text: 'Privacy layer unavailable for company key', type: 'error' };
           }
-
-          const encrypted = await systemState.privacyAI.encryptData(message);
-          console.log('[API] Prompt encrypted for company API');
-
-          response = {
-            text: "Response processed securely",
-            encrypted: encrypted.encrypted,
-            type: 'encrypted'
-          };
         } else {
           // Local model or no key - direct processing
           if (aiModel && aiModel.chat) {
-            response = aiModel.chat(message);
+            const text = await aiModel.chat(message);
+            response = { text, type: 'chat' };
           } else {
             response = { text: "AI model not available", type: 'error' };
           }
@@ -183,21 +211,8 @@ export function initAPI(app, systemState) {
   });
 
   // Apply preset configuration
-  app.post('/api/preset/apply', async (req, res) => {
-    const { preset, apiKey } = req.body;
-
-    // Validate API key
-    if (apiKey && apiKey !== systemState.apiKey) {
-      if (systemState.keyManager?.initialized) {
-        const keys = await systemState.keyManager.getAllKeys();
-        const validKey = keys.find(k => k.key === apiKey && k.enabled);
-        if (!validKey) {
-          return res.status(401).json({ error: 'Invalid API key' });
-        }
-      } else {
-        return res.status(401).json({ error: 'Invalid API key' });
-      }
-    }
+  app.post('/api/preset/apply', validateApiKey, async (req, res) => {
+    const { preset } = req.body;
 
     if (!PRESETS[preset]) {
       return res.status(400).json({
@@ -231,21 +246,8 @@ export function initAPI(app, systemState) {
   });
 
   // Direct desktop customization
-  app.post('/api/desktop/customize', async (req, res) => {
-    const { layout, apps, wallpaper, apiKey } = req.body;
-
-    // Validate API key
-    if (apiKey && apiKey !== systemState.apiKey) {
-      if (systemState.keyManager?.initialized) {
-        const keys = await systemState.keyManager.getAllKeys();
-        const validKey = keys.find(k => k.key === apiKey && k.enabled);
-        if (!validKey) {
-          return res.status(401).json({ error: 'Invalid API key' });
-        }
-      } else {
-        return res.status(401).json({ error: 'Invalid API key' });
-      }
-    }
+  app.post('/api/desktop/customize', validateApiKey, async (req, res) => {
+    const { layout, apps, wallpaper } = req.body;
 
     try {
       const result = await personalize(
@@ -272,9 +274,23 @@ export function initAPI(app, systemState) {
     });
   });
 
-  // API Key management - single key (backward compatible)
-  app.post('/api/key', (req, res) => {
-    const { apiKey } = req.body;
+  // API Key management - single key (backward compatible).
+  // Open only until the first key is set. Once a key exists, changing it
+  // requires proving the existing key — send it as `currentApiKey` (or the
+  // x-api-key header) alongside the new key in `apiKey`.
+  app.post('/api/key', async (req, res) => {
+    const { apiKey, currentApiKey } = req.body;
+    if (systemState.apiKey) {
+      const presented = currentApiKey || req.headers['x-api-key'];
+      let proven = presented === systemState.apiKey;
+      if (!proven && systemState.keyManager?.initialized) {
+        const keys = await systemState.keyManager.getAllKeys();
+        proven = keys.some(k => k.key === presented && k.enabled);
+      }
+      if (!proven) {
+        return res.status(401).json({ error: 'Current API key required to change the key' });
+      }
+    }
     if (apiKey && apiKey.length > 10) {
       systemState.apiKey = apiKey;
       res.json({ message: 'API key set successfully' });
@@ -284,7 +300,7 @@ export function initAPI(app, systemState) {
   });
 
   // Get all configured API keys (multi-key)
-  app.get('/api/keys', async (req, res) => {
+  app.get('/api/keys', validateApiKey, async (req, res) => {
     if (!systemState.keyManager?.initialized) {
       return res.status(404).json({ error: 'Multi-key manager not available' });
     }
@@ -304,12 +320,29 @@ export function initAPI(app, systemState) {
     });
   });
 
-  // Add new API key
-  app.post('/api/keys', async (req, res) => {
+  // Add new API key. Open only until the first key exists; after that
+  // the caller must authenticate (the auth key goes in `apiKey`, the new
+  // key being added goes in `key`).
+  app.post('/api/keys', requireAuthOnceConfigured, async (req, res) => {
     const { provider, key, apiUrl, priority } = req.body;
 
-    if (!provider || !key?.startsWith(('sk-')) && !key?.startsWith(('org-')) && key.length < 20) {
-      return res.status(400).json({ error: 'Invalid API key format' });
+    if (!provider || !Object.keys(PROVIDERS).includes(provider)) {
+      return res.status(400).json({ error: 'Invalid provider', providers: Object.keys(PROVIDERS) });
+    }
+    if (typeof key !== 'string' || key.length < 10) {
+      return res.status(400).json({ error: 'Invalid API key: key must be a string of at least 10 characters' });
+    }
+    if (typeof apiUrl !== 'string' || !apiUrl.trim()) {
+      return res.status(400).json({ error: 'apiUrl is required' });
+    }
+    try {
+      new URL(apiUrl);
+    } catch {
+      return res.status(400).json({ error: 'apiUrl must be a valid URL' });
+    }
+
+    if (!systemState.keyManager?.initialized) {
+      return res.status(404).json({ error: 'Multi-key manager not available' });
     }
 
     try {
@@ -330,21 +363,36 @@ export function initAPI(app, systemState) {
     }
   });
 
-  // Remove API key
-  app.delete('/api/keys/:id', async (req, res) => {
+  // Remove API key — only a missing key is a 404; other failures are 500s.
+  app.delete('/api/keys/:id', validateApiKey, async (req, res) => {
     const { id } = req.params;
 
+    if (!systemState.keyManager?.initialized) {
+      return res.status(404).json({ error: 'Multi-key manager not available' });
+    }
+
     try {
+      const existing = await systemState.keyManager.getKey(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Key not found' });
+      }
       await systemState.keyManager.removeKey(id);
       res.json({ message: 'API key removed successfully' });
     } catch (error) {
-      res.status(404).json({ error: 'Key not found' });
+      if (error.message === 'Key not found') {
+        return res.status(404).json({ error: 'Key not found' });
+      }
+      res.status(500).json({ error: error.message });
     }
   });
 
   // Test API key
-  app.post('/api/keys/:id/test', async (req, res) => {
+  app.post('/api/keys/:id/test', validateApiKey, async (req, res) => {
     const { id } = req.params;
+
+    if (!systemState.keyManager?.initialized) {
+      return res.status(404).json({ error: 'Multi-key manager not available' });
+    }
 
     try {
       const result = await systemState.keyManager.testKey(id);
@@ -355,7 +403,7 @@ export function initAPI(app, systemState) {
   });
 
   // Get provider models
-  app.get('/api/providers', (req, res) => {
+  app.get('/api/providers', validateApiKey, (req, res) => {
     if (!systemState.keyManager) {
       return res.status(404).json({ error: 'Multi-key manager not available' });
     }
