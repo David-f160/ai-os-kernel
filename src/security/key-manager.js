@@ -72,6 +72,17 @@ export class KeyManager {
    * Creates master key if it doesn't exist
    */
   async initialize() {
+    // A master passphrase is required — never fall back to a known default.
+    // Set AI_OS_MASTER_KEY to a long random secret before starting, e.g.:
+    //   export AI_OS_MASTER_KEY=$(openssl rand -hex 32)
+    if (!process.env.AI_OS_MASTER_KEY) {
+      throw new Error(
+        '[KeyManager] AI_OS_MASTER_KEY is required. Set it to a long random secret ' +
+        '(e.g. export AI_OS_MASTER_KEY=$(openssl rand -hex 32)) and restart. ' +
+        'Refusing to use a built-in default key.'
+      );
+    }
+
     // Create config directory if needed
     const configDir = dirname(this.keysPath);
     if (!existsSync(configDir)) {
@@ -92,18 +103,19 @@ export class KeyManager {
    * Load or generate master encryption key
    */
   async _loadOrGenerateMasterKey() {
+    const passphrase = process.env.AI_OS_MASTER_KEY;
     if (existsSync(this.masterKeyPath)) {
       try {
         const encrypted = readFileSync(this.masterKeyPath, 'utf8');
-        return this._decrypt(encrypted, process.env.AI_OS_MASTER_KEY || 'default-master-key-change-me');
+        return this._decrypt(encrypted, passphrase);
       } catch (e) {
-        console.error('[KeyManager] Failed to load master key, generating new one');
+        console.error('[KeyManager] Failed to load master key (wrong AI_OS_MASTER_KEY or old format), generating new one');
       }
     }
 
     // Generate new master key
     const newKey = crypto.randomBytes(32).toString('hex');
-    const encrypted = this._encrypt(newKey, process.env.AI_OS_MASTER_KEY || 'default-master-key-change-me');
+    const encrypted = this._encrypt(newKey, passphrase);
     writeFileSync(this.masterKeyPath, encrypted);
 
     console.log('[KeyManager] Generated new master key (stored encrypted)');
@@ -234,16 +246,17 @@ export class KeyManager {
     }
 
     if (healthyKeys.length === 0) {
-      // Fall back to any key, even unhealthy
+      // Fall back to any key, even unhealthy — highest priority first
       const fallbackKeys = await Promise.all(availableKeys.map(async (k) => ({
         ...k,
         key: await this._decrypt(k.key, this.masterKey)
       })));
+      fallbackKeys.sort((a, b) => b.priority - a.priority);
       return fallbackKeys[0] || null;
     }
 
-    // Sort by priority
-    healthyKeys.sort((a, b) => a.priority - b.priority);
+    // Sort by priority (highest first)
+    healthyKeys.sort((a, b) => b.priority - a.priority);
     return healthyKeys[0];
   }
 
@@ -273,10 +286,14 @@ export class KeyManager {
   }
 
   /**
-   * Encrypt data using AES-256-GCM
+   * Encrypt data using AES-256-GCM.
+   * A fresh random salt is generated per value and stored with the
+   * ciphertext, so identical plaintexts never produce identical output.
+   * Format: salt:iv:authTag:encrypted (all hex)
    */
   _encrypt(text, key) {
-    const derivedKey = crypto.pbkdf2Sync(key, 'ai-os-kernel-encryption', KEY_DERIVATION_ITERATIONS, 32, 'sha256');
+    const salt = crypto.randomBytes(16);
+    const derivedKey = crypto.pbkdf2Sync(key, salt, KEY_DERIVATION_ITERATIONS, 32, 'sha256');
     const iv = crypto.randomBytes(IV_LENGTH);
     const cipher = crypto.createCipheriv(ALGORITHM, derivedKey, iv);
 
@@ -285,22 +302,25 @@ export class KeyManager {
 
     const authTag = cipher.getAuthTag();
 
-    // Store: iv:authTag:encrypted
-    return iv.toString('hex') + ':' + authTag.toString('hex') + ':' + encrypted;
+    // Store: salt:iv:authTag:encrypted
+    return salt.toString('hex') + ':' + iv.toString('hex') + ':' + authTag.toString('hex') + ':' + encrypted;
   }
 
   /**
-   * Decrypt data using AES-256-GCM
+   * Decrypt data using AES-256-GCM.
+   * Reads the salt from the stored value. Values encrypted with the old
+   * fixed-salt 3-part format cannot be decrypted and must be re-created.
    */
   _decrypt(encrypted, key) {
-    const derivedKey = crypto.pbkdf2Sync(key, 'ai-os-kernel-encryption', KEY_DERIVATION_ITERATIONS, 32, 'sha256');
-
     const parts = encrypted.split(':');
-    if (parts.length !== 3) {
-      throw new Error('Invalid encrypted data format');
+    if (parts.length !== 4) {
+      throw new Error('Invalid encrypted data format (expected salt:iv:authTag:encrypted)');
     }
 
-    const [ivHex, authTagHex, encryptedHex] = parts;
+    const [saltHex, ivHex, authTagHex, encryptedHex] = parts;
+
+    const salt = Buffer.from(saltHex, 'hex');
+    const derivedKey = crypto.pbkdf2Sync(key, salt, KEY_DERIVATION_ITERATIONS, 32, 'sha256');
 
     const iv = Buffer.from(ivHex, 'hex');
     const authTag = Buffer.from(authTagHex, 'hex');
