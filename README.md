@@ -49,6 +49,17 @@ one to set. Keys encrypted under the old fixed salt / default master key
 cannot be decrypted after this change — re-add them with `POST /api/keys`
 once the kernel is running.
 
+### Where keys are stored (changed)
+
+API keys are stored at `configs/keys.enc` (master key at
+`configs/.master.key`), in the same `configs/` directory as the app
+config. Previously they lived under a separate `config/` directory.
+If you upgrade from an older checkout, the kernel will **not** find keys
+stored under the old `config/` path — re-add them with `POST /api/keys`
+once the kernel is running, then delete the old `config/` folder. The
+old files are encrypted with your master key, so they are useless to
+anyone without it.
+
 ## 🤖 Real AI with Ollama (not a mock)
 
 Out of the box the kernel talks to a **real local model through
@@ -365,7 +376,7 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 - [x] Local AI inference engine (Ollama-backed, with mock fallback)
 - [x] Hybrid cloud + local engine (cloud first when safe, sensitive prompts stay local)
 - [ ] Mobile app companion
-- [ ] Plugin system
+- [x] Plugin system (basic plugin manager + example plugin; plugins are set up then initialized at boot — no plugin discovery/loading from disk yet)
 - [ ] Cross-platform support (Windows, macOS, Linux)
 
 ## Project Structure
