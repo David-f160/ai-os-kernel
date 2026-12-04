@@ -98,8 +98,8 @@ npm run build:portable
 All API keys are encrypted using:
 - **Algorithm**: AES-256-GCM with GCM authentication tags
 - **Key Derivation**: PBKDF2 with 100,000 iterations
-- **Storage**: `config/keys.enc` (encrypted JSON)
-- **Master Key**: `config/.master.key` (stored separately)
+- **Storage**: `configs/keys.enc` (encrypted JSON)
+- **Master Key**: `configs/.master.key` (stored separately)
 
 ### Multi-Key Failover
 ```
