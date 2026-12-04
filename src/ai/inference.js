@@ -5,7 +5,8 @@
  * Supports the tiered model selection based on hardware capabilities.
  */
 
-import { hardwareInfo } from '../hardware/detector.js';
+import { hardwareInfo, getRecommendedModel } from '../hardware/detector.js';
+import { execSync } from 'child_process';
 
 const MODEL_DIR = 'models';
 const MODEL_URLS = {
@@ -19,7 +20,7 @@ export class LocalAIEngine {
   constructor() {
     this.model = null;
     this.hardware = null;
-    isModelLoaded = false;
+    this.isModelLoaded = false;
   }
 
   /**
@@ -57,7 +58,6 @@ export class LocalAIEngine {
       // Check if model exists locally
       if (typeof window !== 'undefined' && window.electronAPI) {
         // Electron environment - check if model directory exists
-        const { execSync } = require('child_process');
         try {
           execSync(`ls ${modelPath}`);
           console.log('✅ Model found locally');
