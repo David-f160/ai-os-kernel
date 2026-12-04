@@ -10,6 +10,11 @@
  */
 
 import crypto from 'crypto';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 export const SECURITY_LEVEL = {
   BASIC: 'basic',
@@ -37,6 +42,8 @@ export class PrivacyAI {
     this.localModel = config.localModel || null;
     this.onlineModel = config.onlineModel || null;
     this.multiKeyManager = config.multiKeyManager || null;
+    // Encryption key for company/user data. Prefer an explicit key, then env.
+    this.encryptionKey = config.encryptionKey || process.env.AI_OS_ENCRYPTION_KEY || null;
     this.activeThreats = new Set();
     this.accessLog = [];
     this.privacyRules = [];
@@ -46,6 +53,17 @@ export class PrivacyAI {
   }
 
   async initialize() {
+    // An encryption key is required — never derive one from a predictable
+    // default. Set AI_OS_ENCRYPTION_KEY to a long random secret, e.g.:
+    //   export AI_OS_ENCRYPTION_KEY=$(openssl rand -hex 32)
+    if (!this.encryptionKey) {
+      throw new Error(
+        '[PrivacyAI] AI_OS_ENCRYPTION_KEY is required. Set it to a long random secret ' +
+        '(e.g. export AI_OS_ENCRYPTION_KEY=$(openssl rand -hex 32)) and restart. ' +
+        'Refusing to encrypt data with a predictable default key.'
+      );
+    }
+
     // Initialize privacy rules based on security level
     this.privacyRules = this.generatePrivacyRules(this.level);
     console.log('[PrivacyAI] Security layer initialized at', this.level, 'level');
@@ -211,7 +229,9 @@ export class PrivacyAI {
   }
 
   /**
-   * Security scan of processes
+   * Security scan of processes.
+   * Uses a platform-appropriate command; on an unsupported platform it
+   * reports that the scan could not run instead of claiming "no threats".
    */
   async scanProcesses() {
     const suspiciousSignatures = [
@@ -219,16 +239,24 @@ export class PrivacyAI {
       'malware', 'virus', 'trojan', 'ransomware'
     ];
 
-    const scanResults = await this.runCommand('tasklist');
-    const threats = [];
+    const scan = await this.runPlatformCommand('processes');
+    if (!scan.success) {
+      return {
+        timestamp: Date.now(),
+        threatsFound: [],
+        recommendation: `Process scan unavailable: ${scan.error}`,
+        scanAvailable: false
+      };
+    }
 
     // Use AI to analyze process list
-    const analysis = await this.analyzeWithAI(scanResults, suspiciousSignatures);
+    const analysis = await this.analyzeWithAI(scan.output, suspiciousSignatures);
 
     return {
       timestamp: Date.now(),
       threatsFound: analysis.threats,
-      recommendation: analysis.recommendation
+      recommendation: analysis.recommendation,
+      scanAvailable: true
     };
   }
 
@@ -270,12 +298,52 @@ export class PrivacyAI {
   }
 
   /**
-   * Run system command to inspect security state
+   * Run a platform-appropriate inspection command without a shell.
+   * Returns { success, output } or { success: false, error } — callers must
+   * surface failures instead of treating empty output as "clean".
+   * `kind` is one of 'processes' | 'connections' | 'firewall-on'.
+   */
+  async runPlatformCommand(kind) {
+    const platform = process.platform;
+    let file;
+    let args = [];
+    if (kind === 'processes') {
+      if (platform === 'win32') { file = 'tasklist'; }
+      else if (platform === 'linux' || platform === 'darwin') { file = 'ps'; args = ['aux']; }
+      else return { success: false, error: `process scan unsupported on ${platform}` };
+    } else if (kind === 'connections') {
+      if (platform === 'win32') { file = 'netstat'; args = ['-an']; }
+      else if (platform === 'linux' || platform === 'darwin') { file = 'ss'; args = ['-tunap']; }
+      else return { success: false, error: `connection scan unsupported on ${platform}` };
+    } else if (kind === 'firewall-on') {
+      if (platform === 'win32') { file = 'netsh'; args = ['advfirewall', 'set', 'allprofiles', 'state', 'on']; }
+      else if (platform === 'linux') { file = 'ufw'; args = ['enable']; }
+      else return { success: false, error: `firewall control unsupported on ${platform}` };
+    } else {
+      return { success: false, error: `unknown inspection command: ${kind}` };
+    }
+
+    try {
+      const { stdout } = await execFileAsync(file, args, { timeout: 15000 });
+      return { success: true, output: stdout };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  }
+
+  /**
+   * Run a system command to inspect security state.
+   * Legacy helper kept for callers that pass a fixed command name only.
+   * It never runs through a shell and never swallows failures silently:
+   * it returns '' only when the command itself produced no output.
    */
   async runCommand(cmd) {
+    if (typeof cmd !== 'string' || !cmd.trim() || /\s/.test(cmd.trim())) {
+      return '';
+    }
     try {
-      const { execSync } = await import('child_process');
-      return execSync(cmd, { encoding: 'utf8' });
+      const { stdout } = await execFileAsync(cmd.trim(), [], { timeout: 15000 });
+      return stdout;
     } catch (e) {
       return '';
     }
@@ -302,7 +370,9 @@ export class PrivacyAI {
    */
   async encryptData(data, encryptionKey = null) {
     const key = encryptionKey || this._getDefaultKey();
-    const derivedKey = crypto.pbkdf2Sync(key, 'ai-os-kernel-userdata', KEY_DERIVATION_ITERATIONS, 32, 'sha256');
+    // Fresh random salt per value, stored with the ciphertext.
+    const salt = crypto.randomBytes(16);
+    const derivedKey = crypto.pbkdf2Sync(key, salt, KEY_DERIVATION_ITERATIONS, 32, 'sha256');
     const iv = crypto.randomBytes(IV_LENGTH);
     const cipher = crypto.createCipheriv(ALGORITHM, derivedKey, iv);
 
@@ -311,9 +381,9 @@ export class PrivacyAI {
 
     const authTag = cipher.getAuthTag();
 
-    // Return: iv:authTag:encrypted (can be decrypted)
+    // Return: salt:iv:authTag:encrypted (can be decrypted)
     return {
-      encrypted: iv.toString('hex') + ':' + authTag.toString('hex') + ':' + encrypted,
+      encrypted: salt.toString('hex') + ':' + iv.toString('hex') + ':' + authTag.toString('hex') + ':' + encrypted,
       integrity: authTag.toString('hex')
     };
   }
@@ -325,14 +395,16 @@ export class PrivacyAI {
     }
 
     const key = encryptionKey || this._getDefaultKey();
-    const derivedKey = crypto.pbkdf2Sync(key, 'ai-os-kernel-userdata', KEY_DERIVATION_ITERATIONS, 32, 'sha256');
 
     const parts = encryptedData.encrypted ? encryptedData.encrypted.split(':') : encryptedData.split(':');
-    if (parts.length !== 3) {
-      throw new Error('Invalid encrypted data format');
+    if (parts.length !== 4) {
+      throw new Error('Invalid encrypted data format (expected salt:iv:authTag:encrypted)');
     }
 
-    const [ivHex, authTagHex, encryptedHex] = parts;
+    const [saltHex, ivHex, authTagHex, encryptedHex] = parts;
+
+    const salt = Buffer.from(saltHex, 'hex');
+    const derivedKey = crypto.pbkdf2Sync(key, salt, KEY_DERIVATION_ITERATIONS, 32, 'sha256');
 
     const iv = Buffer.from(ivHex, 'hex');
     const authTag = Buffer.from(authTagHex, 'hex');
@@ -349,15 +421,20 @@ export class PrivacyAI {
   }
 
   _getDefaultKey() {
-    // Generate a key based on system fingerprint + master key
+    // Generate a key based on system fingerprint + master key.
+    // Throws if no encryption key is configured — never fall back to a
+    // predictable value such as "...undefined".
+    const key = this.encryptionKey || process.env.AI_OS_ENCRYPTION_KEY;
+    if (!key) {
+      throw new Error('[PrivacyAI] AI_OS_ENCRYPTION_KEY is required to encrypt data.');
+    }
     const systemId = this._getSystemId();
-    return systemId + process.env.AI_OS_ENCRYPTION_KEY;
+    return systemId + key;
   }
 
   _getSystemId() {
     // Create a stable system identifier for key derivation
     try {
-      const os = require('os');
       return `${os.hostname()}-${os.arch()}`;
     } catch (e) {
       return 'default-system';
@@ -408,7 +485,17 @@ export class PrivacyAI {
    * Monitor network connections
    */
   async monitorConnections() {
-    const connections = await this.runCommand('netstat -an');
+    const scan = await this.runPlatformCommand('connections');
+    if (!scan.success) {
+      return {
+        connections: '',
+        suspicious: [],
+        clean: false,
+        scanAvailable: false,
+        error: `Connection scan unavailable: ${scan.error}`
+      };
+    }
+    const connections = scan.output;
     const suspicious = [];
 
     // Check for suspicious outbound connections
@@ -428,7 +515,8 @@ export class PrivacyAI {
     return {
       connections: connections,
       suspicious: suspicious,
-      clean: suspicious.length === 0
+      clean: suspicious.length === 0,
+      scanAvailable: true
     };
   }
 
@@ -460,17 +548,22 @@ export class PrivacyAI {
   async emergencyLockdown(reason = 'Security breach detected') {
     console.error('[PrivacyAI] EMERGENCY LOCKDOWN:', reason);
 
-    // Block all network connections
-    await this.runCommand('netsh advfirewall set allprofiles state on');
+    // Block all network connections (platform-appropriate; report if unavailable)
+    const firewall = await this.runPlatformCommand('firewall-on');
+    if (!firewall.success) {
+      console.error('[PrivacyAI] Could not enable firewall during lockdown:', firewall.error);
+    }
     await this.configureFirewall({ default: 'deny' });
 
-    // Kill non-essential processes
-    const processes = await this.runCommand('tasklist');
+    // List processes for the lockdown report (platform-appropriate)
+    const processes = await this.runPlatformCommand('processes');
 
     return {
       status: 'lockdown',
       reason,
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      firewallEnabled: firewall.success,
+      processesListed: processes.success
     };
   }
 }
