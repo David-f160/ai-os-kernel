@@ -19,6 +19,11 @@ const BUILD_DIR = join(PROJECT_ROOT, 'build');
 // them and a build does not re-download ~500 MB every time.
 const DOWNLOADS_DIR = join(PROJECT_ROOT, 'downloads');
 const OUTPUT_DIR = join(PROJECT_ROOT, 'output');
+// Root password for the built image: generated fresh per image in
+// main() (24 random hex chars) and used by configureSystem(). There
+// used to be a hard-coded default here — it was public, so every
+// image built from this repo shared the same root password.
+let BUILD_ROOT_PASSWORD = null;
 // Minimum plausible sizes (bytes) for a cached download. The repo once
 // shipped a 0-byte build/limine.tar.gz, so existence alone is not proof
 // a download is good — anything smaller is deleted and re-downloaded.
@@ -424,19 +429,19 @@ depend() {
 async function configureSystem(rootfs) {
   console.log('  ⚙️  Configuring system...');
 
-  // Root password — SECURITY WARNING, not a silent default: the
-  // console password for this image is the publicly documented
-  // 'aios', and tty1 auto-logs in as root. Change it on first boot
-  // with `passwd` (and disable the auto-login in /etc/inittab) before
-  // putting this image on any network you do not fully trust.
-  // A random password was deliberately NOT used here: there would be
-  // no way for the person booting the image to learn it.
-  console.log('  ⚠️  SECURITY: root password for this image is the documented default "aios" — change it on first boot with `passwd`');
+  // Root password — random per image, never a shared default. The
+  // password is printed once at the end of the build and saved
+  // (mode 0600) to output/ai-os-kernel.root-password.txt next to the
+  // image. tty1 still auto-logs in as root, so change the password
+  // with `passwd` (and disable the auto-login in /etc/inittab) on
+  // first boot before putting this image on any network you do not
+  // fully trust.
+  console.log('  🔑 Root password for this image is random per image — it will be printed once at the end of the build. Change it on first boot with `passwd`');
   // Set the root password by writing a hash into /etc/shadow from the
   // host. The old code ran chroot chpasswd, which needs the shadow
   // package and a working /dev inside the chroot.
   try {
-    const hash = execSync(`openssl passwd -6 aios`, { encoding: 'utf8' }).trim();
+    const hash = execSync(`openssl passwd -6 ${BUILD_ROOT_PASSWORD}`, { encoding: 'utf8' }).trim();
     const shadowPath = join(rootfs, 'etc', 'shadow');
     const shadow = readFileSync(shadowPath, 'utf8')
       .split('\n')
@@ -445,7 +450,7 @@ async function configureSystem(rootfs) {
     writeFileSync(shadowPath, shadow);
   } catch (e) {
     console.log(`  ⚠️  Could not set root password from host (${e.message}) — trying chroot chpasswd`);
-    await runCommand(`chroot "${rootfs}" sh -c 'echo "root:aios" | chpasswd'`, { ignoreErrors: true });
+    await runCommand(`chroot "${rootfs}" sh -c 'echo "root:${BUILD_ROOT_PASSWORD}" | chpasswd'`, { ignoreErrors: true });
   }
 
   // NetworkManager. plugins=keyfile is the important line: without
@@ -877,6 +882,10 @@ async function main() {
   const startTime = Date.now();
 
   try {
+    // One random root password per image (24 hex chars). Generated
+    // up front so configureSystem() can set it, printed once and
+    // saved next to the image at the end of a successful build.
+    BUILD_ROOT_PASSWORD = randomBytes(12).toString('hex');
     await cleanBuild();
     const apkBin = await downloadDependencies();
     await extractRootfs();
@@ -897,6 +906,16 @@ async function main() {
     console.log('\n╔══════════════════════════════════════════════════════════╗');
     console.log('║  ✅ BUILD COMPLETE!                                      ║');
     console.log('╚══════════════════════════════════════════════════════════╝');
+    // Root password: shown once here, and saved (mode 0600) next to
+    // the image. It is the only place it is printed — keep the file
+    // safe and change the password on first boot with `passwd`.
+    const rootPasswordPath = join(OUTPUT_DIR, 'ai-os-kernel.root-password.txt');
+    writeFileSync(rootPasswordPath, `${BUILD_ROOT_PASSWORD}\n`);
+    chmodSync(rootPasswordPath, 0o600);
+    console.log('\n🔑 ROOT PASSWORD (random per image — shown once):');
+    console.log(`   ${BUILD_ROOT_PASSWORD}`);
+    console.log(`   Also saved to ${rootPasswordPath} (mode 0600, never committed).`);
+    console.log('   Change it on first boot with `passwd`.');
     console.log(`\n📁 Output files in ${OUTPUT_DIR}:`);
     console.log(`   • ${CONFIG.isoName}       - Bootable ISO (CD/DVD/VirtualBox/VMware)`);
     console.log(`   • ${CONFIG.usbImageName}  - Raw USB disk image (dd to USB)`);

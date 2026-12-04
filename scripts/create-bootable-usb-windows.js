@@ -208,10 +208,13 @@ EOF
 chroot "\${ROOTFS}" npm install --prefix "/opt/ai-os-kernel" --production
 
 echo "⚙️  Configuring system..."
-# Root password is the publicly documented default "aios" — change it
-# on first boot with \`passwd\`. See BOOT.md.
-echo "⚠️  SECURITY: root password for this image is the documented default \"aios\" — change it on first boot"
-chroot "\${ROOTFS}" sh -c 'echo "root:aios" | chpasswd'
+# Root password: generated fresh per image (24 random hex chars) —
+# never a shared default. Printed once at the end of this script and
+# saved (mode 600) to output/ai-os-kernel.root-password.txt next to
+# the image. Change it on first boot with \`passwd\`.
+ROOT_PASSWORD="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+echo "🔑 Root password for this image is random per image — it will be printed once at the end of the build. Change it on first boot with \`passwd\`"
+chroot "\${ROOTFS}" sh -c "echo root:\${ROOT_PASSWORD} | chpasswd"
 
 # Enable services
 for svc in networking networkmanager iwd sshd; do
@@ -376,6 +379,17 @@ umount "\${MNT_BOOT}" "\${MNT_ROOT}"
 losetup -d "\${LOOP}"
 
 echo "✅ USB image created: \${IMG_PATH}"
+
+# Root password: shown once here, and saved (mode 600) next to the
+# image. It is the only place it is printed — keep the file safe and
+# change the password on first boot with \`passwd\`.
+printf '%s\n' "\${ROOT_PASSWORD}" > "\${OUTPUT_DIR}/ai-os-kernel.root-password.txt"
+chmod 600 "\${OUTPUT_DIR}/ai-os-kernel.root-password.txt"
+echo ""
+echo "🔑 ROOT PASSWORD (random per image — shown once):"
+echo "   \${ROOT_PASSWORD}"
+echo "   Also saved to \${OUTPUT_DIR}/ai-os-kernel.root-password.txt (mode 600, never committed)."
+echo "   Change it on first boot with \`passwd\`."
 `;
 
   const scriptPath = join(BUILD_DIR, 'build-in-wsl.sh');

@@ -5,7 +5,8 @@
  * Uses: Alpine Linux + Node.js + AI OS Kernel + limine bootloader
  */
 
-import { mkdirSync, writeFileSync, copyFileSync, readFileSync, existsSync, rmSync, statSync, readdirSync } from 'fs';
+import { mkdirSync, writeFileSync, copyFileSync, readFileSync, existsSync, rmSync, statSync, readdirSync, chmodSync } from 'fs';
+import { randomBytes } from 'crypto';
 import { join, resolve, dirname } from 'path';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
@@ -15,6 +16,10 @@ const PROJECT_ROOT = resolve(__dirname, '..');
 const BUILD_DIR = join(PROJECT_ROOT, 'build');
 const DIST_DIR = join(PROJECT_ROOT, 'dist');
 const OUTPUT_DIR = join(PROJECT_ROOT, 'output');
+// Root password for the built image: generated fresh per image in
+// main() (24 random hex chars). There used to be a hard-coded default
+// here — it was public, so every image shared it.
+let BUILD_ROOT_PASSWORD = null;
 
 const CONFIG = {
   // Alpine Linux version and architecture
@@ -263,8 +268,11 @@ async function configureSystem() {
   console.log('\n⚙️  Configuring system...');
   const rootfs = join(BUILD_DIR, 'rootfs');
 
-  // Set root password (empty for auto-login, or set a default)
-  await runCommand(`chroot "${rootfs}" sh -c 'echo "root:aios" | chpasswd'`, { ignoreErrors: true });
+  // Root password — random per image, never a shared default. Printed
+  // once at the end of the build and saved (mode 0600) to
+  // output/ai-os-kernel.root-password.txt. Change it on first boot
+  // with `passwd`.
+  await runCommand(`chroot "${rootfs}" sh -c 'echo "root:${BUILD_ROOT_PASSWORD}" | chpasswd'`, { ignoreErrors: true });
 
   // Enable services
   const services = ['networking', 'networkmanager', 'iwd', 'sshd', 'ai-os-kernel'];
@@ -597,6 +605,9 @@ async function main() {
   const startTime = Date.now();
 
   try {
+    // One random root password per image (24 hex chars), generated up
+    // front so configureSystem() can set it.
+    BUILD_ROOT_PASSWORD = randomBytes(12).toString('hex');
     await cleanBuild();
     await downloadAlpineRootfs();
     await downloadNodeJS();
@@ -614,6 +625,16 @@ async function main() {
     console.log('\n╔══════════════════════════════════════════════════════════╗');
     console.log('║  ✅ BUILD COMPLETE!                                      ║');
     console.log('╚══════════════════════════════════════════════════════════╝');
+    // Root password: shown once here, and saved (mode 0600) next to
+    // the image. It is the only place it is printed — keep the file
+    // safe and change the password on first boot with `passwd`.
+    const rootPasswordPath = join(OUTPUT_DIR, 'ai-os-kernel.root-password.txt');
+    writeFileSync(rootPasswordPath, `${BUILD_ROOT_PASSWORD}\n`);
+    chmodSync(rootPasswordPath, 0o600);
+    console.log('\n🔑 ROOT PASSWORD (random per image — shown once):');
+    console.log(`   ${BUILD_ROOT_PASSWORD}`);
+    console.log(`   Also saved to ${rootPasswordPath} (mode 0600, never committed).`);
+    console.log('   Change it on first boot with `passwd`.');
     console.log(`\n📁 Output files in ${OUTPUT_DIR}:`);
     console.log(`   • ${CONFIG.isoName}       - Bootable ISO (CD/DVD/VirtualBox)`);
     console.log(`   • ${CONFIG.usbImageName}  - Raw USB disk image`);

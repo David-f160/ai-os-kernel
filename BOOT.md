@@ -14,10 +14,14 @@ that file, so the AI OS starts without you typing keys at boot. There is
 - To rotate them: edit that file as root, restart the `ai-os-kernel`
   service, and **re-add any API keys** — keys encrypted under the old
   master key cannot be decrypted (same as on a normal install).
-- The console root password for a built image is the publicly documented
-  default `aios`, and tty1 auto-logs in as root. Change it on first boot
-  with `passwd` and disable the auto-login in `/etc/inittab` before
-  putting the image on a network you do not fully trust.
+- The console root password for a built image is **random per image**:
+  the builder generates it at build time, prints it once at the end
+  of the build, and saves it (mode 0600) to
+  `output/ai-os-kernel.root-password.txt` next to the image — that file
+  is never committed. There is no shared default password. tty1 still
+  auto-logs in as root, so change the password on first boot with
+  `passwd` and disable the auto-login in `/etc/inittab` before putting
+  the image on a network you do not fully trust.
 
 ## Verified boot (2026-12-04, QEMU)
 
