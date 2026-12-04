@@ -205,6 +205,76 @@ export class PrivacyAI {
     }
   }
 
+  /**
+   * Scrub a chat prompt before it is allowed near the cloud.
+   *
+   * Two kinds of finding:
+   * - Secrets (API keys, passwords, private keys, card/SSN numbers) make
+   *   the prompt `sensitive` — it must stay on the local model, never be
+   *   sent to any cloud provider, even scrubbed. A scrubbed secret is
+   *   still a sign the user pasted something they should not share.
+   * - Everyday PII (email addresses, phone numbers) is redacted in the
+   *   returned text, which is then safe to send to the cloud.
+   *
+   * Returns { text, scrubbed, sensitive, findings } where `findings` is
+   * a list of finding kinds (e.g. 'email', 'api-key') — never the
+   * matched values themselves, so callers can log it safely.
+   *
+   * NOTE: this is a gate, not a guarantee. It catches the common secret
+   * shapes; it cannot understand every way a secret can be phrased.
+   * When in doubt, keep the prompt local.
+   */
+  scrubPrompt(text) {
+    if (typeof text !== 'string') {
+      return { text: '', scrubbed: false, sensitive: false, findings: [] };
+    }
+
+    const findings = [];
+    let scrubbed = text;
+
+    // Secrets — any match makes the whole prompt sensitive (local only).
+    const secretPatterns = [
+      { kind: 'private-key', re: /-----BEGIN (?:[A-Z ]*)PRIVATE KEY-----/g },
+      { kind: 'api-key', re: /\b(?:sk-[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9-]{10,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g },
+      { kind: 'password', re: /\b(?:password|passwd|pwd|secret|api[_-]?key|auth[_-]?token)\s*[:=]\s*\S+/gi },
+      { kind: 'credit-card', re: /\b(?:\d{4}[- ]?){3}\d{4}\b/g },
+      { kind: 'ssn', re: /\b\d{3}-\d{2}-\d{4}\b/g }
+    ];
+
+    let sensitive = false;
+    for (const { kind, re } of secretPatterns) {
+      // Fresh regex state per pattern (global regexes keep lastIndex).
+      re.lastIndex = 0;
+      if (re.test(scrubbed)) {
+        sensitive = true;
+        if (!findings.includes(kind)) findings.push(kind);
+        re.lastIndex = 0;
+        scrubbed = scrubbed.replace(re, `[REDACTED:${kind.toUpperCase()}]`);
+      }
+    }
+
+    // Everyday PII — redact, but the prompt may still go to the cloud.
+    const piiPatterns = [
+      { kind: 'email', re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g },
+      { kind: 'phone', re: /(?:\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g }
+    ];
+    for (const { kind, re } of piiPatterns) {
+      re.lastIndex = 0;
+      if (re.test(scrubbed)) {
+        if (!findings.includes(kind)) findings.push(kind);
+        re.lastIndex = 0;
+        scrubbed = scrubbed.replace(re, `[REDACTED:${kind.toUpperCase()}]`);
+      }
+    }
+
+    return {
+      text: scrubbed,
+      scrubbed: findings.length > 0,
+      sensitive,
+      findings
+    };
+  }
+
   logAccess(attempt) {
     this.accessLog.push(attempt);
     // Keep last 1000 entries
