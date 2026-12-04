@@ -30,12 +30,20 @@ export class PluginManager extends EventEmitter {
 
   /**
    * Initialize all registered plugins
+   * @param {object} [kernelRef] - Reference to the kernel, passed to each
+   *   plugin's setup() before initialize() is called. Plugins require
+   *   setup() to run first (they throw "Plugin not setup" otherwise),
+   *   so the manager owns that lifecycle step instead of leaving it
+   *   to every caller.
    * @returns {Promise<Array>} Results from each plugin's initialize()
    */
-  async initialize() {
+  async initialize(kernelRef) {
     const results = [];
     for (const [name, plugin] of this.plugins) {
       try {
+        if (typeof plugin.setup === 'function' && !plugin.initialized) {
+          await plugin.setup(kernelRef);
+        }
         if (typeof plugin.initialize === 'function') {
           const result = await plugin.initialize();
           results.push({ name, success: true, result });
