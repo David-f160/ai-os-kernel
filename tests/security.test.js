@@ -52,6 +52,31 @@ describe('Security Tests', () => {
 
       assert.notEqual(encrypted, testData, 'Encrypted data should differ from original');
     });
+
+    test('initialize() is idempotent — second call does not re-log or reload', async () => {
+      const km = new KeyManager({
+        keysPath: 'test-keys.enc',
+        masterKeyPath: 'test-master.key'
+      });
+      const logged = [];
+      const origLog = console.log;
+      console.log = (...args) => { logged.push(args.join(' ')); };
+      try {
+        await km.initialize();
+        await km.initialize();
+      } finally {
+        console.log = origLog;
+      }
+      const initLines = logged.filter(l => l.startsWith('[KeyManager] Initialized with'));
+      assert.equal(initLines.length, 1, 'KeyManager should log its init line exactly once');
+      assert.equal(km.initialized, true);
+    });
+
+    test('KeyManager defaults to the configs/ directory', () => {
+      const km = new KeyManager();
+      assert.ok(km.keysPath.endsWith('configs/keys.enc'), `keysPath should end with configs/keys.enc, got ${km.keysPath}`);
+      assert.ok(km.masterKeyPath.endsWith('configs/.master.key'), `masterKeyPath should end with configs/.master.key, got ${km.masterKeyPath}`);
+    });
   });
 
   describe('Privacy AI', () => {
@@ -120,6 +145,57 @@ describe('Security Tests', () => {
         r.reason.includes('development projects')
       );
       assert.ok(hasWorkRule, 'Should have work document protection at PARANOID level');
+    });
+
+    test('matchPattern: a dot in the pattern matches only a literal dot', () => {
+      const privacy = new PrivacyAI({ level: SECURITY_LEVEL.ENHANCED });
+      assert.equal(privacy.matchPattern('configs/keys.enc', 'configs/keys.enc'), true);
+      assert.equal(privacy.matchPattern('configs/keysXenc', 'configs/keys.enc'), false,
+        'dot must not match a different character');
+      assert.equal(privacy.matchPattern('configs/keys.enc.bak', 'configs/keys.enc'), true,
+        'patterns are substring-matched, as before');
+    });
+
+    test('matchPattern: * wildcards still work, and other specials are literal', () => {
+      const privacy = new PrivacyAI({ level: SECURITY_LEVEL.ENHANCED });
+      assert.equal(privacy.matchPattern('foo.key', '*.key'), true);
+      assert.equal(privacy.matchPattern('fooxkey', '*.key'), false,
+        'dot in *.key must not match "x"');
+      assert.equal(privacy.matchPattern('a/b/c.txt', '**/*.txt'), true);
+      assert.equal(privacy.matchPattern('file (1).txt', 'file (1).txt'), true,
+        'parentheses must be matched literally, not as a regex group');
+      assert.equal(privacy.matchPattern('file [1].txt', 'file (1).txt'), false);
+    });
+
+    test('key-storage privacy rules use the configs/ directory', () => {
+      const privacy = new PrivacyAI({ level: SECURITY_LEVEL.PARANOID });
+      privacy.privacyRules = privacy.generatePrivacyRules(SECURITY_LEVEL.PARANOID);
+      const patterns = privacy.privacyRules.map(r => r.pattern);
+      assert.ok(patterns.includes('configs/keys.enc'), 'keys.enc rule should point at configs/');
+      assert.ok(patterns.includes('configs/.master.key'), 'master key rule should point at configs/');
+      assert.ok(!patterns.some(p => p.startsWith('config/')), 'no rule should use the old config/ path');
+    });
+
+    test('PrivacyAI does not re-initialize an already-initialized KeyManager', async () => {
+      const km = new KeyManager({
+        keysPath: 'test-keys.enc',
+        masterKeyPath: 'test-master.key'
+      });
+      await km.initialize();
+      const logged = [];
+      const origLog = console.log;
+      console.log = (...args) => { logged.push(args.join(' ')); };
+      try {
+        const privacy = new PrivacyAI({
+          level: SECURITY_LEVEL.ENHANCED,
+          multiKeyManager: km
+        });
+        await privacy.initialize();
+      } finally {
+        console.log = origLog;
+      }
+      const initLines = logged.filter(l => l.startsWith('[KeyManager] Initialized with'));
+      assert.equal(initLines.length, 0, 'PrivacyAI must not re-initialize the KeyManager');
     });
   });
 
