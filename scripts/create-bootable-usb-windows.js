@@ -12,6 +12,13 @@ import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, '..');
+// WSL path of this project, derived from the real location instead of
+// the previously hard-coded "${WSL_PROJECT_ROOT}".
+const WSL_PROJECT_ROOT = (() => {
+  const winPath = PROJECT_ROOT.replace(/\\/g, '/');
+  const m = winPath.match(/^([A-Za-z]):\/(.*)$/);
+  return m ? `/mnt/${m[1].toLowerCase()}/${m[2]}` : winPath;
+})();
 const BUILD_DIR = join(PROJECT_ROOT, 'build');
 const DIST_DIR = join(PROJECT_ROOT, 'dist');
 const OUTPUT_DIR = join(PROJECT_ROOT, 'output');
@@ -88,7 +95,7 @@ async function buildInWSL() {
   const wslBuildScript = `#!/bin/bash
 set -e
 
-PROJECT_ROOT="/mnt/c/Windows/system32/ai-os-kernel"
+PROJECT_ROOT="${WSL_PROJECT_ROOT}"
 BUILD_DIR="\${PROJECT_ROOT}/build"
 OUTPUT_DIR="\${PROJECT_ROOT}/output"
 
@@ -97,7 +104,6 @@ echo "🔧 Setting up build environment in WSL..."
 # Update and install dependencies
 apt-get update -qq
 apt-get install -y -qq \
-  alpine-linux \
   xorriso \
   limine \
   sgdisk \
@@ -111,8 +117,8 @@ apt-get install -y -qq \
   nodejs \
   npm
 
-# The actual build steps will be in a separate script
-# This just prepares the environment
+# This script only prepares the environment; the actual build runs
+# in buildISOWithWSL() below.
 echo "✅ WSL environment ready"
 `;
 
@@ -127,7 +133,7 @@ async function buildISOWithWSL() {
   const wslBuildScript = `#!/bin/bash
 set -e
 
-PROJECT_ROOT="/mnt/c/Windows/system32/ai-os-kernel"
+PROJECT_ROOT="${WSL_PROJECT_ROOT}"
 BUILD_DIR="\${PROJECT_ROOT}/build"
 OUTPUT_DIR="\${PROJECT_ROOT}/output"
 ROOTFS="\${BUILD_DIR}/rootfs"
@@ -202,7 +208,9 @@ EOF
 chroot "\${ROOTFS}" npm install --prefix "/opt/ai-os-kernel" --production
 
 echo "⚙️  Configuring system..."
-# Set root password
+# Root password is the publicly documented default "aios" — change it
+# on first boot with \`passwd\`. See BOOT.md.
+echo "⚠️  SECURITY: root password for this image is the documented default \"aios\" — change it on first boot"
 chroot "\${ROOTFS}" sh -c 'echo "root:aios" | chpasswd'
 
 # Enable services
@@ -233,12 +241,25 @@ cat > "\${ROOTFS}/etc/fstab" << 'EOF'
 /dev/disk/by-label/AI-OS-BOOT  /boot    vfat    defaults          0  2
 EOF
 
+# Per-image secrets: the kernel refuses to start without
+# AI_OS_MASTER_KEY / AI_OS_ENCRYPTION_KEY. Generate fresh random keys,
+# store them root-only, and source them from start.sh (never a default).
+mkdir -p "\${ROOTFS}/etc/ai-os"
+printf 'AI_OS_MASTER_KEY=%s\nAI_OS_ENCRYPTION_KEY=%s\n' "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "\${ROOTFS}/etc/ai-os/secrets.env"
+chmod 600 "\${ROOTFS}/etc/ai-os/secrets.env"
+
 # Startup script
 cat > "\${APP_DIR}/start.sh" << 'EOF'
 #!/bin/sh
 export PATH="/usr/bin:/usr/sbin:/bin:/sbin:\$PATH"
 export HOME="/root"
 export NODE_ENV="production"
+
+if [ -f /etc/ai-os/secrets.env ]; then
+  set -a
+  . /etc/ai-os/secrets.env
+  set +a
+fi
 
 rc-service networking start 2>/dev/null || true
 rc-service networkmanager start 2>/dev/null || true
@@ -273,18 +294,19 @@ chroot "\${ROOTFS}" mkinitfs -c /etc/mkinitfs/mkinitfs.conf -k /boot/vmlinuz-lts
 
 echo "🔧 Installing bootloader (limine)..."
 # Copy limine config
-cat > "\${ROOTFS}/boot/limine.cfg" << 'EOF'
+cat > "\${ROOTFS}/boot/limine.conf" << 'EOF'
 timeout: 5
-entry "AI OS Kernel"
+/AI OS Kernel
     protocol: linux
-    kernel_path: /boot/vmlinuz-lts
-    cmdline: quiet root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4
-    module_path: /boot/initramfs-lts
-entry "AI OS Kernel (Recovery)"
+    path: boot():/boot/vmlinuz-lts
+    cmdline: quiet console=ttyS0 console=tty0 root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4
+    module_path: boot():/boot/initramfs-lts
+
+/AI OS Kernel (Recovery)
     protocol: linux
-    kernel_path: /boot/vmlinuz-lts
-    cmdline: quiet root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4 single
-    module_path: /boot/initramfs-lts
+    path: boot():/boot/vmlinuz-lts
+    cmdline: quiet console=ttyS0 console=tty0 root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4 single
+    module_path: boot():/boot/initramfs-lts
 EOF
 
 # Copy limine files
@@ -293,34 +315,38 @@ cp -r /usr/share/limine/* "\${ROOTFS}/boot/limine/"
 echo "💿 Building ISO..."
 cp "\${ROOTFS}/boot/vmlinuz-lts" "\${ISO_ROOT}/boot/"
 cp "\${ROOTFS}/boot/initramfs-lts" "\${ISO_ROOT}/boot/"
-cp "\${ROOTFS}/boot/limine.cfg" "\${ISO_ROOT}/boot/limine.cfg"
+cp "\${ROOTFS}/boot/limine.conf" "\${ISO_ROOT}/boot/limine.conf"
 
 # EFI boot files
 cp /usr/share/limine/BOOTX64.EFI "\${ISO_ROOT}/EFI/BOOT/"
 cp /usr/share/limine/BOOTIA32.EFI "\${ISO_ROOT}/EFI/BOOT/"
-cp /usr/share/limine/limine-eltorito-efi.bin "\${ISO_ROOT}/boot/limine/"
+cp /usr/share/limine/limine-uefi-cd.bin "\${ISO_ROOT}/boot/limine/"
 
 xorriso -as mkisofs \
   -iso-level 3 \
   -full-iso9660-filenames \
   -volid "AI_OS_KERNEL" \
-  -efi-boot boot/limine/limine-eltorito-efi.bin \
+  -b boot/limine/limine-bios-cd.bin \
   -no-emul-boot \
   -boot-load-size 4 \
   -boot-info-table \
+  --efi-boot boot/limine/limine-uefi-cd.bin \
+  -no-emul-boot \
   --efi-boot-part --efi-boot-image \
   --protective-msdos-label \
   -output "\${OUTPUT_DIR}/ai-os-kernel.iso" \
   "\${ISO_ROOT}"
 
 # Make ISO hybrid
-limine-deploy "\${OUTPUT_DIR}/ai-os-kernel.iso"
+limine deploy "\${OUTPUT_DIR}/ai-os-kernel.iso"
 
 echo "✅ ISO created: \${OUTPUT_DIR}/ai-os-kernel.iso"
 
 echo "💾 Creating USB image..."
 IMG_PATH="\${OUTPUT_DIR}/ai-os-kernel.img"
-IMG_SIZE_MB=1024
+# 2 GB minimum; the old fixed 1 GB image had no size check and could
+# silently truncate the rootfs.
+IMG_SIZE_MB=2048
 
 dd if=/dev/zero of="\${IMG_PATH}" bs=1M count=\${IMG_SIZE_MB}
 sgdisk -n 1:2048:+100M -t 1:ef00 -c 1:"AI-OS-BOOT" "\${IMG_PATH}"
@@ -356,12 +382,12 @@ echo "✅ USB image created: \${IMG_PATH}"
   writeFileSync(scriptPath, wslBuildScript);
 
   // Copy to WSL-accessible path
-  await runWSL(`mkdir -p "/mnt/c/Windows/system32/ai-os-kernel/build"`);
-  await runWSL(`cp "${scriptPath}" "/mnt/c/Windows/system32/ai-os-kernel/build/build-in-wsl.sh"`);
-  await runWSL(`chmod +x "/mnt/c/Windows/system32/ai-os-kernel/build/build-in-wsl.sh"`);
+  await runWSL(`mkdir -p "${WSL_PROJECT_ROOT}/build"`);
+  await runWSL(`cp "${scriptPath}" "${WSL_PROJECT_ROOT}/build/build-in-wsl.sh"`);
+  await runWSL(`chmod +x "${WSL_PROJECT_ROOT}/build/build-in-wsl.sh"`);
 
   console.log('  🚀 Running build in WSL (this may take 10-20 minutes)...');
-  await runWSL(`"/mnt/c/Windows/system32/ai-os-kernel/build/build-in-wsl.sh"`, {
+  await runWSL(`"${WSL_PROJECT_ROOT}/build/build-in-wsl.sh"`, {
     timeout: 30 * 60 * 1000 // 30 minutes
   });
 
@@ -370,58 +396,10 @@ echo "✅ USB image created: \${IMG_PATH}"
 
 async function createWindowsWriterScripts() {
   console.log('\n📝 Creating Windows writer scripts...');
-
-  // PowerShell script
-  const psScript = `# AI OS Kernel - Write to USB (Run as Administrator)
-param(
-    [Parameter(Mandatory=$true)]
-    [string]\$Device,
-
-    [string]\$Image = "ai-os-kernel.img"
-)
-
-Write-Host "AI OS Kernel - USB Writer" -ForegroundColor Cyan
-Write-Host "=============================" -ForegroundColor Cyan
-
-if (-not (Test-Path \$Image)) {
-    Write-Error "Image not found: \$Image"
-    exit 1
-}
-
-\$disk = Get-Disk | Where-Object { \$_.DevicePath -like "*\$Device*" }
-if (-not \$disk) {
-    Write-Error "Device not found: \$Device"
-    Write-Host "Available disks:" -ForegroundColor Yellow
-    Get-Disk | Format-Table Number, FriendlyName, Size, DevicePath
-    exit 1
-}
-
-Write-Warning "THIS WILL ERASE ALL DATA ON DISK \$(\$disk.Number) \$(\$disk.FriendlyName)"
-\$confirm = Read-Host "Type 'YES' to continue"
-if (\$confirm -ne 'YES') {
-    Write-Host "Cancelled."
-    exit 0
-}
-
-# Unmount any mounted partitions
-\$disk | Get-Partition | Get-Volume | Where-Object { \$_.DriveLetter } | ForEach-Object {
-    Write-Host "Dismounting \$(\$_.DriveLetter):"
-    Dismount-DiskImage -ImagePath \$Image -ErrorAction SilentlyContinue
-}
-
-Write-Host "Writing image to \$(\$disk.DevicePath)..."
-# Use PowerShell's native copy for better progress
-\$bytes = [System.IO.File]::ReadAllBytes(\$Image)
-\$stream = [System.IO.File]::OpenWrite(\$disk.DevicePath)
-\$stream.Write(\$bytes, 0, \$bytes.Length)
-\$stream.Close()
-
-Write-Host "\`n✅ Done! USB is ready to boot." -ForegroundColor Green
-Write-Host "Insert into target PC, boot from USB (F12/F2/Del for boot menu)."
-`;
-  writeFileSync(join(PROJECT_ROOT, 'scripts', 'write-usb.ps1'), psScript);
-
-  // Rufus alternative script
+  // scripts/write-usb.ps1 is maintained as a real file (disk safety
+  // checks, streaming writes, no plaintext credentials copy) and must
+  // not be overwritten with an embedded stale copy. Only the Rufus
+  // helper is generated here.
   const rufusScript = `@echo off
 REM AI OS Kernel - Create Bootable USB with Rufus
 REM Download Rufus from https://rufus.ie/
@@ -457,7 +435,7 @@ pause
 `;
   writeFileSync(join(PROJECT_ROOT, 'scripts', 'create-usb-rufus.bat'), rufusScript);
 
-  console.log('  ✅ Windows writer scripts created');
+  console.log('  ✅ Windows writer scripts ready (scripts/write-usb.ps1, scripts/create-usb-rufus.bat)');
 }
 
 async function main() {
