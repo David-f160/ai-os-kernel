@@ -7,8 +7,8 @@ output/
 *.zip
 *.key
 test-keys.enc
-config/keys.enc
-config/.master.key
+configs/keys.enc
+configs/.master.key
 
 downloads/
 build/rootfs/
