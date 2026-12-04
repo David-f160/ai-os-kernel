@@ -68,8 +68,10 @@ export class PrivacyAI {
     this.privacyRules = this.generatePrivacyRules(this.level);
     console.log('[PrivacyAI] Security layer initialized at', this.level, 'level');
 
-    // Initialize multi-key manager if provided
-    if (this.multiKeyManager) {
+    // Initialize multi-key manager if provided and not already
+    // initialized (the kernel initializes it first; calling
+    // initialize() again used to log the KeyManager boot line twice).
+    if (this.multiKeyManager && !this.multiKeyManager.initialized) {
       await this.multiKeyManager.initialize();
       console.log('[PrivacyAI] Multi-key manager initialized');
     }
@@ -132,8 +134,8 @@ export class PrivacyAI {
       { pattern: 'C:\\Users\\*\\Documents\\Work\\*', action: 'deny', reason: 'work documents - company data' },
       { pattern: 'C:\\Users\\*\\Desktop\\Projects\\*', action: 'deny', reason: 'development projects - company data' },
       // Encrypted API key storage
-      { pattern: 'config/keys.enc', action: 'deny', reason: 'encrypted API keys - protected' },
-      { pattern: 'config/.master.key', action: 'deny', reason: 'master encryption key - protected' },
+      { pattern: 'configs/keys.enc', action: 'deny', reason: 'encrypted API keys - protected' },
+      { pattern: 'configs/.master.key', action: 'deny', reason: 'master encryption key - protected' },
       { pattern: 'src/security/key-manager.js', action: 'deny', reason: 'key management logic - protected' },
     ];
 
@@ -198,7 +200,15 @@ export class PrivacyAI {
 
   matchPattern(path, pattern) {
     try {
-      const regex = new RegExp(pattern.replace(/\*/g, '.*').replace(/\\/g, '\\\\'));
+      // Escape every regex-special character EXCEPT `*`, which stays
+      // the wildcard, then turn `*` into `.*`. Previously dots (and
+      // other specials) were left raw, so 'config/keys.enc' also
+      // matched 'config/keysXenc' — the `.` matched any character.
+      const regex = new RegExp(
+        pattern
+          .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+          .replace(/\*/g, '.*')
+      );
       return regex.test(path);
     } catch (e) {
       return false;
