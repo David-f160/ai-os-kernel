@@ -24,7 +24,7 @@ export async function processVoiceCommand(transcript) {
   const hw = await hardwareInfo();
   const detected = detectIntent(transcript);
 
-  if (detected.action) {
+  if (detected?.action) {
     return {
       response: `I'm setting up your computer for ${detected.intent} now...`,
       action: detected.action,
@@ -41,6 +41,9 @@ export async function processVoiceCommand(transcript) {
 }
 
 function detectIntent(transcript) {
+  if (!transcript || typeof transcript !== 'string') {
+    return null;
+  }
   const lower = transcript.toLowerCase();
 
   for (const [intent, keywords] of Object.entries(VOICE_COMMANDS)) {
@@ -173,9 +176,10 @@ function buildConfig(intent, transcript) {
   };
 }
 
-// Speech synthesis
+// Speech synthesis — browser-only. In Node there is no `window`, so
+// report unsupported instead of throwing a ReferenceError.
 export async function speak(text, language = 'en-US') {
-  if ('speechSynthesis' in window) {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = language;
     utterance.rate = 1.0;
