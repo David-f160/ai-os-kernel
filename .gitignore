@@ -9,3 +9,14 @@ output/
 test-keys.enc
 config/keys.enc
 config/.master.key
+
+downloads/
+build/rootfs/
+build/iso-root/
+build/mnt/
+build/node/
+build/limine/
+build/apk-tools-static/
+build/usb-boot.img
+build/usb-root.img
+build/limine-usb.conf
