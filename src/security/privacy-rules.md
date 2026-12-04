@@ -82,8 +82,8 @@ Privacy AI runs as a security guardian layer that monitors and controls all syst
 | `C:\Users\*\Desktop\Projects\*` | **DENY** | Development projects |
 | `C:\Users\*\source\*` | **DENY** | Source code |
 | `C:\Users\*\.aws\*` | **DENY** | AWS credentials |
-| `config/keys.enc` | **DENY** | Encrypted API keys |
-| `config/.master.key` | **DENY** | Master encryption key |
+| `configs/keys.enc` | **DENY** | Encrypted API keys |
+| `configs/.master.key` | **DENY** | Master encryption key |
 | `src/security/key-manager.js` | **DENY** | Key management logic |
 
 ## Access Control Matrix
