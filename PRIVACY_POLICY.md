@@ -66,8 +66,8 @@ When using Company API Keys:
 All API keys are protected using industry-standard encryption:
 - **Algorithm**: AES-256-GCM
 - **Key Derivation**: PBKDF2 with 100,000 iterations
-- **Storage**: Encrypted locally in `config/keys.enc`
-- **Master Key**: Stored separately in `config/.master.key`
+- **Storage**: Encrypted locally in `configs/keys.enc`
+- **Master Key**: Stored separately in `configs/.master.key`
 
 #### User Data
 - User prompts sent to external APIs are encrypted before transmission
@@ -154,8 +154,8 @@ You can export your:
 To delete your locally stored data:
 ```bash
 # Delete encrypted keys
-rm /path/to/config/keys.enc
-rm /path/to/config/.master.key
+rm /path/to/configs/keys.enc
+rm /path/to/configs/.master.key
 
 # Reset to factory settings
 # Uninstall and reinstall the software
