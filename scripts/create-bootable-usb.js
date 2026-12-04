@@ -322,19 +322,20 @@ async function installBootloader() {
   // Create limine config
   const limineConfig = `
 timeout: 5
-entry "AI OS Kernel"
+/AI OS Kernel
     protocol: linux
-    kernel_path: /boot/vmlinuz-lts
-    cmdline: quiet root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4
-    module_path: /boot/initramfs-lts
-entry "AI OS Kernel (Recovery)"
+    path: boot():/boot/vmlinuz-lts
+    cmdline: quiet console=ttyS0 console=tty0 root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4
+    module_path: boot():/boot/initramfs-lts
+
+/AI OS Kernel (Recovery)
     protocol: linux
-    kernel_path: /boot/vmlinuz-lts
-    cmdline: quiet root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4 single
-    module_path: /boot/initramfs-lts
+    path: boot():/boot/vmlinuz-lts
+    cmdline: quiet console=ttyS0 console=tty0 root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4 single
+    module_path: boot():/boot/initramfs-lts
 `;
   await ensureDir(join(rootfs, 'boot'));
-  writeFileSync(join(rootfs, 'boot', 'limine.cfg'), limineConfig);
+  writeFileSync(join(rootfs, 'boot', 'limine.conf'), limineConfig);
 
   // Copy limine EFI files
   const limineSrc = join(rootfs, 'usr', 'share', 'limine');
@@ -380,8 +381,8 @@ async function createISO() {
   }
 
   // Copy limine config
-  if (existsSync(join(rootfs, 'boot', 'limine.cfg'))) {
-    copyFileSync(join(rootfs, 'boot', 'limine.cfg'), join(isoRoot, 'boot', 'limine.cfg'));
+  if (existsSync(join(rootfs, 'boot', 'limine.conf'))) {
+    copyFileSync(join(rootfs, 'boot', 'limine.conf'), join(isoRoot, 'boot', 'limine.conf'));
   }
 
   // Copy limine EFI binaries
@@ -406,7 +407,7 @@ async function createISO() {
     '-iso-level', '3',
     '-full-iso9660-filenames',
     '-volid', 'AI_OS_KERNEL',
-    '-efi-boot', 'boot/limine/limine-eltorito-efi.bin',
+    '--efi-boot', 'boot/limine/limine-uefi-cd.bin',
     '-no-emul-boot',
     '-boot-load-size', '4',
     '-boot-info-table',
