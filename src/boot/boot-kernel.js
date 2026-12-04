@@ -18,8 +18,15 @@ export class BootKernel {
       securityLevel: config.securityLevel || SECURITY_LEVEL.ENHANCED,
       privacyMode: config.privacyMode || 'on',
       networkAccess: config.networkAccess || 'restricted',
+      // Explicit flag set by the boot-image build. Never inferred from
+      // the OS — the old heuristic (platform !== 'win32' || no C:\Windows)
+      // was true on essentially every machine.
+      bareMetal: config.bareMetal === true,
+      port: config.port || 3000,
       ...config
     };
+    // Normalise: only a literal `true` counts as bare metal.
+    this.config.bareMetal = this.config.bareMetal === true;
 
     this.privacyAI = new PrivacyAI({
       level: this.config.securityLevel,
@@ -79,9 +86,8 @@ export class BootKernel {
     // Calculate AI model capacity
     const modelSpec = getRecommendedModel(info);
 
-    // Assess boot environment
-    const isBareMetal = process.platform !== 'win32' ||
-                        !fs.existsSync('C:\\Windows');
+    // Assess boot environment — explicit config flag only (see constructor).
+    const isBareMetal = this.config.bareMetal === true;
 
     this.bootContext = {
       bareMetal: isBareMetal,
@@ -212,12 +218,11 @@ export class BootKernel {
   async startAPIs() {
     console.log('[BootKernel] Stage 5: Starting APIs');
 
+    const port = this.config.port || 3000;
     this.app = express();
-    this.server = this.app.listen(3000, () => {
-      console.log('[BootKernel] API server started on port 3000');
-    });
 
-    // Mount all API routes with security middleware
+    // Register all routes BEFORE listening, so no request can arrive
+    // before the handlers exist.
     this.app.use('/api', this.securityMiddleware());
     this.app.use('/api', this.routes());
 
@@ -244,6 +249,10 @@ export class BootKernel {
         access: this.accessConfig,
         security: this.privacyAI.getStatus()
       });
+    });
+
+    this.server = this.app.listen(port, () => {
+      console.log(`[BootKernel] API server started on port ${port}`);
     });
   }
 

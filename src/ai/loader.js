@@ -58,8 +58,11 @@ export async function loadRemoteAI(apiKey, endpoint = 'https://api.openai.com/v1
     provider: 'openai',
 
     chat: async function(message) {
-      // Call actual API
-      const response = await fetch(endpoint, {
+      // Call the chat-completions endpoint (not the API root), and fail
+      // loudly on HTTP errors instead of returning "No response".
+      const base = endpoint.replace(/\/$/, '');
+      const url = base.endsWith('/chat/completions') ? base : base + '/chat/completions';
+      const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
@@ -70,6 +73,11 @@ export async function loadRemoteAI(apiKey, endpoint = 'https://api.openai.com/v1
           messages: [{ role: 'user', content: message }]
         })
       });
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        throw new Error(`Remote AI request failed: ${response.status} ${response.statusText}${body ? ` — ${body.slice(0, 200)}` : ''}`);
+      }
 
       const data = await response.json();
       return data.choices[0]?.message?.content || 'No response';

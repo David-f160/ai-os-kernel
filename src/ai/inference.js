@@ -6,7 +6,7 @@
  */
 
 import { hardwareInfo, getRecommendedModel } from '../hardware/detector.js';
-import { execSync } from 'child_process';
+import { existsSync } from 'node:fs';
 
 const MODEL_DIR = 'models';
 const MODEL_URLS = {
@@ -57,12 +57,11 @@ export class LocalAIEngine {
     try {
       // Check if model exists locally
       if (typeof window !== 'undefined' && window.electronAPI) {
-        // Electron environment - check if model directory exists
-        try {
-          execSync(`ls ${modelPath}`);
+        // Electron environment - check if model file exists (no shell)
+        if (existsSync(modelPath)) {
           console.log('✅ Model found locally');
           this.model = await this.loadGGUFModel(modelPath, recommended);
-        } catch (e) {
+        } else {
           console.log('⚠️  Model not found locally, would need to download');
           this.model = this.createMockModel(recommended);
         }
@@ -91,6 +90,11 @@ export class LocalAIEngine {
     // - WebGPU for GPU acceleration
     // - WebAssembly for CPU inference
     // - GGUF.js or similar library
+
+    // Capture the hardware score in a closure: inside the returned
+    // object, `this` is the model object, not the engine, so
+    // `this.hardware` would always be undefined (score 0).
+    const hardwareScore = this.hardware?.score || 0;
 
     // For now, return a functional model instance
     return {
@@ -126,7 +130,7 @@ export class LocalAIEngine {
           model: this.model,
           type: this.type,
           size: this.size,
-          hardwareScore: this.hardware?.score || 0,
+          hardwareScore,
           loaded: this.loaded
         };
       }
@@ -138,6 +142,8 @@ export class LocalAIEngine {
    */
   createMockModel(modelSpec) {
     const modelName = modelSpec.model.replace(/-\d+b/gi, '');
+    // See loadGGUFModel: capture the score in a closure, not via `this`.
+    const hardwareScore = this.hardware?.score || 0;
 
     return {
       model: modelSpec.model,
@@ -162,7 +168,7 @@ export class LocalAIEngine {
           model: this.model,
           type: this.type,
           size: this.size,
-          hardwareScore: this.hardware?.score || 0,
+          hardwareScore,
           loaded: this.isModelLoaded
         };
       }
