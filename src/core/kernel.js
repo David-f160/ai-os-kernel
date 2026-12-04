@@ -10,7 +10,7 @@
 
 import express from 'express';
 import { hardwareInfo } from '../hardware/detector.js';
-import { createAIEngine } from '../ai/inference.js';
+import { createHybridEngine } from '../ai/hybrid.js';
 import { initNetwork } from '../network/manager.js';
 import { initAPI } from './api.js';
 import { pluginManager } from '../plugins/index.js';
@@ -43,23 +43,16 @@ async function initialize() {
     console.log(`   Storage: ${systemState.hardware.storage} GB`);
     console.log(`   GPU: ${systemState.hardware.gpu || 'None'}`);
 
-    // 2. Initialize local AI inference engine
-    console.log('\n🧠 Initializing local AI inference engine...');
-    systemState.ai = await createAIEngine();
-    const aiInfo = systemState.ai.getInfo();
-    console.log(`   Model: ${aiInfo.model}`);
-    console.log(`   Type: ${aiInfo.type}`);
-    console.log(`   Size: ${aiInfo.size ? aiInfo.size + ' MB' : 'n/a'}`);
-    console.log(`   Backend: ${aiInfo.backend}${aiInfo.backend === 'ollama' ? ` (${aiInfo.host})` : ' — start Ollama for real answers'}`);
-
-    // 2.5 Initialize API key manager — required; fail loudly if the
+    // 2. Initialize API key manager — required; fail loudly if the
     // master passphrase (AI_OS_MASTER_KEY) is not configured, instead of
-    // booting with key management silently disabled.
+    // booting with key management silently disabled. Keys and privacy
+    // come up BEFORE the AI engine, because the hybrid engine needs
+    // both to decide whether a prompt may go to the cloud.
     console.log('\n🔑 Initializing API key manager...');
     systemState.keyManager = new KeyManager();
     await systemState.keyManager.initialize();
 
-    // 2.6 Initialize privacy AI security layer
+    // 2.5 Initialize privacy AI security layer
     console.log('\n🛡️ Initializing privacy AI...');
     systemState.privacyAI = new PrivacyAI({
       level: SECURITY_LEVEL.ENHANCED,
@@ -68,17 +61,31 @@ async function initialize() {
     });
     await systemState.privacyAI.initialize();
 
-    // 3. Initialize networking
+    // 3. Initialize hybrid AI engine (local Ollama + cloud when safe).
+    // Mode from AI_OS_MODE: 'hybrid' (default), 'local', or 'cloud'.
+    console.log('\n🧠 Initializing hybrid AI engine...');
+    systemState.ai = await createHybridEngine({
+      keyManager: systemState.keyManager,
+      privacyAI: systemState.privacyAI
+    });
+    const aiInfo = systemState.ai.getInfo();
+    console.log(`   Model: ${aiInfo.model}`);
+    console.log(`   Type: ${aiInfo.type}`);
+    console.log(`   Size: ${aiInfo.size ? aiInfo.size + ' MB' : 'n/a'}`);
+    console.log(`   Backend: ${aiInfo.backend}${aiInfo.backend === 'ollama' ? ` (${aiInfo.host})` : aiInfo.backend === 'cloud' ? '' : ' — start Ollama for real local answers'}`);
+    console.log(`   Mode: ${aiInfo.mode}${aiInfo.cloudConfigured ? ` — cloud ready via ${aiInfo.cloudProvider} (${aiInfo.cloudModel})` : ' — no cloud key configured'}`);
+
+    // 4. Initialize networking
     console.log('\n📶 Initializing network...');
     systemState.network = await initNetwork();
 
-    // 4. Initialize plugins
+    // 5. Initialize plugins
     console.log('\n🔌 Initializing plugins...');
     const pluginResults = await pluginManager.initialize();
     const initializedPlugins = pluginResults.filter(r => r.success).map(r => r.name);
     console.log(`   ${initializedPlugins.length} plugin(s) initialized: ${initializedPlugins.join(', ')}`);
 
-    // 5. Initialize API server
+    // 6. Initialize API server
     console.log('\n🌐 Starting API server...');
     initAPI(app, systemState);
 
