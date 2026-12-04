@@ -3,9 +3,7 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$Device,
 
-    [string]$Image = "ai-os-kernel.img",
-
-    [string]$Credentials = ""
+    [string]$Image = "ai-os-kernel.img"
 )
 
 Write-Host "AI OS Kernel - USB Writer" -ForegroundColor Cyan
@@ -25,6 +23,16 @@ if (-not $disk) {
     exit 1
 }
 
+if ($disk.IsBoot -or $disk.IsSystem) {
+    Write-Error "Disk $($disk.Number) ($($disk.FriendlyName)) is a boot/system disk. Refusing to erase it."
+    exit 1
+}
+if ($disk.BusType -ne 'USB' -and $disk.BusType -ne 'SD') {
+    Write-Warning "Disk $($disk.Number) is on bus type $($disk.BusType), not USB/SD. Double-check this is really your USB stick."
+    $confirmBus = Read-Host "Type 'YES' to continue anyway"
+    if ($confirmBus -ne 'YES') { Write-Host "Cancelled."; exit 0 }
+}
+
 Write-Warning "THIS WILL ERASE ALL DATA ON DISK $($disk.Number) ($($disk.FriendlyName))"
 $confirm = Read-Host "Type 'YES' to continue"
 if ($confirm -ne 'YES') {
@@ -32,38 +40,25 @@ if ($confirm -ne 'YES') {
     exit 0
 }
 
-# Unmount any mounted partitions
-$disk | Get-Partition | Get-Volume | Where-Object { $_.DriveLetter } | ForEach-Object {
-    Write-Host "Dismounting $($_.DriveLetter):"
-    Dismount-DiskImage -ImagePath $Image -ErrorAction SilentlyContinue
+# Dismount the TARGET disk's volumes so the write is not blocked.
+$disk | Get-Partition | ForEach-Object {
+    try { Dismount-Volume -Partition $_ -ErrorAction SilentlyContinue } catch {}
 }
 
+# Stream the image in 4 MB chunks instead of loading the whole
+# ~2 GB image into RAM with ReadAllBytes.
 Write-Host "Writing image to $($disk.DevicePath)..."
-$bytes = [System.IO.File]::ReadAllBytes($Image)
-$stream = [System.IO.File]::OpenWrite($disk.DevicePath)
-$stream.Write($bytes, 0, $bytes.Length)
-$stream.Close()
-
-Write-Host "`n✅ Image written! USB is ready to boot." -ForegroundColor Green
-
-# Handle credentials if provided
-if ($Credentials -and (Test-Path $Credentials)) {
-    Write-Host "Copying credentials to USB..."
-    try {
-        # Give Windows time to recognize the new partitions
-        Start-Sleep -Seconds 3
-
-        # Get the new volumes on the disk
-        $volumes = $disk | Get-Partition | Get-Volume | Where-Object { $_.DriveLetter }
-        if ($volumes) {
-            $targetDrive = $volumes[0].DriveLetter + ':'
-            $destPath = "$targetDrive\ai-os-credentials.json"
-            Copy-Item $Credentials -Destination $destPath -Force
-            Write-Host "Credentials copied to $destPath" -ForegroundColor Green
-        }
-    } catch {
-        Write-Warning "Could not copy credentials to USB (will work on first boot): $_"
+$inStream = [System.IO.File]::OpenRead((Resolve-Path $Image).Path)
+$outStream = [System.IO.File]::OpenWrite($disk.DevicePath)
+try {
+    $buffer = New-Object byte[] (4MB)
+    while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $outStream.Write($buffer, 0, $read)
     }
+    $outStream.Flush()
+} finally {
+    $inStream.Close()
+    $outStream.Close()
 }
 
 Write-Host "`n✅ Done! USB is ready to boot." -ForegroundColor Green
