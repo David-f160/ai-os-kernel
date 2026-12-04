@@ -79,9 +79,9 @@ async function initialize() {
     console.log('\n📶 Initializing network...');
     systemState.network = await initNetwork();
 
-    // 5. Initialize plugins
+    // 5. Initialize plugins (manager calls setup() before initialize())
     console.log('\n🔌 Initializing plugins...');
-    const pluginResults = await pluginManager.initialize();
+    const pluginResults = await pluginManager.initialize(systemState);
     const initializedPlugins = pluginResults.filter(r => r.success).map(r => r.name);
     console.log(`   ${initializedPlugins.length} plugin(s) initialized: ${initializedPlugins.join(', ')}`);
 
