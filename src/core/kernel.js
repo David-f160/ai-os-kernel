@@ -42,9 +42,10 @@ async function initialize() {
     // 2. Initialize local AI inference engine
     console.log('\n🧠 Initializing local AI inference engine...');
     systemState.ai = await createAIEngine();
-    console.log(`   Model: ${systemState.ai.model}`);
-    console.log(`   Type: ${systemState.ai.type}`);
-    console.log(`   Size: ${systemState.ai.size} MB`);
+    const aiInfo = systemState.ai.getInfo();
+    console.log(`   Model: ${aiInfo.model}`);
+    console.log(`   Type: ${aiInfo.type}`);
+    console.log(`   Size: ${aiInfo.size} MB`);
 
     // 3. Initialize networking
     console.log('\n📶 Initializing network...');
