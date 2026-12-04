@@ -104,18 +104,19 @@ build_iso() {
 
     # Create limine config
     log "CONFIG" "Creating limine boot configuration..."
-    cat > "${ISO_ROOT}/boot/limine.cfg" << 'EOF'
+    cat > "${ISO_ROOT}/boot/limine.conf" << 'EOF'
 timeout: 5
-entry "AI OS Kernel"
+/AI OS Kernel
     protocol: linux
-    kernel_path: /boot/vmlinuz-lts
-    cmdline: quiet root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4
-    module_path: /boot/initramfs-lts
-entry "AI OS Kernel (Recovery)"
+    path: boot():/boot/vmlinuz-lts
+    cmdline: quiet console=ttyS0 console=tty0 root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4
+    module_path: boot():/boot/initramfs-lts
+
+/AI OS Kernel (Recovery)
     protocol: linux
-    kernel_path: /boot/vmlinuz-lts
-    cmdline: quiet root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4 single
-    module_path: /boot/initramfs-lts
+    path: boot():/boot/vmlinuz-lts
+    cmdline: quiet console=ttyS0 console=tty0 root=/dev/disk/by-label/AI-OS-ROOT rootfstype=ext4 single
+    module_path: boot():/boot/initramfs-lts
 EOF
 
     # Build ISO
@@ -124,7 +125,7 @@ EOF
         -iso-level 3 \
         -full-iso9660-filenames \
         -volid "AI_OS_KERNEL" \
-        -efi-boot boot/limine/limine-eltorito-efi.bin \
+        --efi-boot boot/limine/limine-uefi-cd.bin \
         -no-emul-boot \
         -boot-load-size 4 \
         -boot-info-table \
