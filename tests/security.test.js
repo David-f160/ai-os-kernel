@@ -17,13 +17,12 @@ describe('Security Tests', () => {
       assert.ok(km, 'KeyManager should be instantiable');
     });
 
-    test('KeyManager has PROVIDERS constant', () => {
-      import('../src/security/key-manager.js').then(module => {
-        assert.ok(module.PROVIDERS, 'PROVIDERS should be exported');
-        assert.ok(module.PROVIDERS.openai, 'OpenAI provider should exist');
-        assert.ok(module.PROVIDERS.anthropic, 'Anthropic provider should exist');
-        assert.ok(module.PROVIDERS.google, 'Google provider should exist');
-      });
+    test('KeyManager has PROVIDERS constant', async () => {
+      const module = await import('../src/security/key-manager.js');
+      assert.ok(module.PROVIDERS, 'PROVIDERS should be exported');
+      assert.ok(module.PROVIDERS.openai, 'OpenAI provider should exist');
+      assert.ok(module.PROVIDERS.anthropic, 'Anthropic provider should exist');
+      assert.ok(module.PROVIDERS.google, 'Google provider should exist');
     });
 
     test('AES-256-GCM encryption/decryption works', async () => {

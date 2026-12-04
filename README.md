@@ -34,6 +34,21 @@ cd ai-os-kernel
 npm install
 ```
 
+## 🔐 Security setup (required before `npm start`)
+
+The kernel refuses to start without two secrets — it never uses a
+built-in default. Generate them once and keep them private:
+
+```bash
+export AI_OS_MASTER_KEY=$(openssl rand -hex 32)      # encrypts stored API keys
+export AI_OS_ENCRYPTION_KEY=$(openssl rand -hex 32)  # encrypts company/user data
+```
+
+If either is missing, startup fails with a clear error telling you which
+one to set. Keys encrypted under the old fixed salt / default master key
+cannot be decrypted after this change — re-add them with `POST /api/keys`
+once the kernel is running.
+
 ## 🚀 Create Bootable USB/ISO (Bare Metal Boot)
 
 **This creates a REAL bootable operating system** that runs without any host OS!

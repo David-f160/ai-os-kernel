@@ -6,3 +6,6 @@ output/
 *.exe
 *.zip
 *.key
+test-keys.enc
+config/keys.enc
+config/.master.key
