@@ -112,6 +112,81 @@ curl http://localhost:3000/api/ai/status
   If the model is missing and auto-pull is on, the kernel downloads it
   itself on first boot and logs the download.
 
+## 🔀 Hybrid mode — cloud when it is safe, local otherwise
+
+By default the kernel runs in **hybrid** mode: heavy work goes to a
+cloud provider when you have a key configured and the prompt is safe
+to send, and everything else stays on your own PC with Ollama.
+Offline, it just uses Ollama (or the mock, if Ollama is down too).
+
+Set the mode with `AI_OS_MODE`:
+
+| Mode | Behaviour |
+|------|-----------|
+| `hybrid` (default) | Cloud first when a key is configured and the prompt is not sensitive; otherwise local Ollama. A cloud failure falls back to local and is logged. |
+| `local` | Ollama only — the cloud is never called, even with a key configured. |
+| `cloud` | Cloud only — fails clearly (no silent mock) when no key is configured, when the prompt is sensitive, or when the cloud is down. |
+
+```bash
+export AI_OS_MODE=hybrid   # default; or local, or cloud
+```
+
+### Adding a cloud key
+
+```bash
+# Once the kernel is running (first key is open on a fresh install;
+# after that, adding keys requires auth — see POST /api/key)
+curl -X POST http://localhost:3000/api/keys \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "openai", "key": "<redacted>", "apiUrl": "https://api.openai.com/v1", "priority": 5}'
+```
+
+Only OpenAI-compatible providers can be used for cloud chat
+(currently `openai` — Anthropic, Google and Bedrock use different
+request formats, so their keys are never picked for cloud chat).
+The key is stored encrypted (AES-256-GCM, see Security setup) and is
+only ever sent as a Bearer header to that provider. A key added while
+the kernel is running takes effect on the next chat — no restart
+needed. The model used is the provider's best model
+(`gpt-4.1` for OpenAI) unless you set `AI_OS_CLOUD_MODEL`.
+
+### The privacy rule, in plain words
+
+Before **any** prompt goes to the cloud, PrivacyAI scrubs it:
+
+- **Secrets stay local, always.** If the prompt contains an API key,
+  a password, a private key, a card number or an SSN, it is answered
+  by your local Ollama model and the cloud is never called — even in
+  cloud mode, where the request fails clearly instead.
+- **Everyday private details are redacted.** Email addresses and
+  phone numbers are replaced with `[REDACTED:EMAIL]` /
+  `[REDACTED:PHONE]` before the prompt leaves your PC.
+- **If there is no PrivacyAI layer, there is no cloud.** The engine
+  stays local rather than sending an unscrubbed prompt anywhere.
+
+One honest limit: the provider whose model answers a prompt **must
+see the prompt it processes** — encryption cannot hide the question
+from the company answering it. What the scrubbing guarantees is that
+the cloud only ever sees a cleaned prompt, never your secrets, and
+nobody besides that provider (nobody on your network, nobody who
+steals your key file) sees the key or the original prompt.
+
+### Checking which backend answered
+
+```bash
+curl http://localhost:3000/api/ai/status
+```
+
+- `"mode": "hybrid", "backend": "cloud", "cloudConfigured": true` —
+  the last answer came from the cloud provider named in
+  `cloudProvider` / `cloudModel`.
+- `"backend": "ollama"` — answered locally by Ollama.
+- `"backend": "mock"` — Ollama is down and no cloud was used.
+- `cloudConfigured` is a boolean only — the key value (or any part
+  of it) is never shown. Each `/api/chat` reply also carries
+  `backend`, `mode` and `scrubbed` (whether the prompt was redacted
+  before sending).
+
 ## 🚀 Create Bootable USB/ISO (Bare Metal Boot)
 
 **This creates a REAL bootable operating system** that runs without any host OS!
@@ -288,6 +363,7 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 - [x] **Bootable USB/ISO creation (bare metal boot)**
 - [ ] Docker containerization
 - [x] Local AI inference engine (Ollama-backed, with mock fallback)
+- [x] Hybrid cloud + local engine (cloud first when safe, sensitive prompts stay local)
 - [ ] Mobile app companion
 - [ ] Plugin system
 - [ ] Cross-platform support (Windows, macOS, Linux)
