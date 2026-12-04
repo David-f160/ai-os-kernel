@@ -60,8 +60,8 @@ export const PROVIDERS = {
 
 export class KeyManager {
   constructor(options = {}) {
-    this.keysPath = options.keysPath || join(__dirname, '../..', 'config', 'keys.enc');
-    this.masterKeyPath = options.masterKeyPath || join(__dirname, '../..', 'config', '.master.key');
+    this.keysPath = options.keysPath || join(__dirname, '../..', 'configs', 'keys.enc');
+    this.masterKeyPath = options.masterKeyPath || join(__dirname, '../..', 'configs', '.master.key');
     this.keys = [];
     this.masterKey = null;
     this.initialized = false;
@@ -72,6 +72,13 @@ export class KeyManager {
    * Creates master key if it doesn't exist
    */
   async initialize() {
+    // Idempotent: the kernel initializes the KeyManager once, and
+    // PrivacyAI used to re-initialize the same instance, which logged
+    // "[KeyManager] Initialized with N API keys" twice at boot.
+    if (this.initialized) {
+      return;
+    }
+
     // A master passphrase is required — never fall back to a known default.
     // Set AI_OS_MASTER_KEY to a long random secret before starting, e.g.:
     //   export AI_OS_MASTER_KEY=$(openssl rand -hex 32)
