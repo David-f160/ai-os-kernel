@@ -16,16 +16,27 @@
  * (/v1/messages), Google Gemini and Bedrock use different request
  * shapes and are not chat-completions endpoints, so keys for those
  * providers are never picked for cloud chat.
+ *
+ * OpenRouter is also OpenAI-compatible — it speaks the same
+ * /chat/completions shape at https://openrouter.ai/api/v1 — and is
+ * how the free Nemotron 3 Ultra model is reached. For OpenRouter the
+ * client also sends the documented identification headers
+ * (HTTP-Referer + X-Title, generic app name only, no user data).
  */
 
 import { PROVIDERS } from '../security/key-manager.js';
 
 const DEFAULT_TIMEOUT_MS = 60000;
 
+// OpenRouter's documented app-identification headers. Generic values
+// only — the public repo URL and the app name, never user data.
+const OPENROUTER_REFERER = 'https://github.com/David-f160/ai-os-kernel';
+const OPENROUTER_TITLE = 'AI OS Kernel';
+
 export function isCloudCompatibleProvider(provider) {
-  // Among the providers in PROVIDERS, only OpenAI speaks the
-  // /chat/completions protocol this client implements.
-  return provider === 'openai';
+  // Among the providers in PROVIDERS, only OpenAI and OpenRouter speak
+  // the /chat/completions protocol this client implements.
+  return provider === 'openai' || provider === 'openrouter';
 }
 
 /** Highest-scored model for a provider (used when no model is stored). */
@@ -78,14 +89,19 @@ export function createCloudModel(keyEntry, options = {}) {
 
     chat: async function (message) {
       const url = apiUrl.endsWith('/chat/completions') ? apiUrl : `${apiUrl}/chat/completions`;
+      const headers = {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      };
+      if (provider === 'openrouter') {
+        headers['HTTP-Referer'] = OPENROUTER_REFERER;
+        headers['X-Title'] = OPENROUTER_TITLE;
+      }
       let res;
       try {
         res = await fetch(url, {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json'
-          },
+          headers,
           body: JSON.stringify({
             model,
             messages: [{ role: 'user', content: message }]
@@ -99,10 +115,17 @@ export function createCloudModel(keyEntry, options = {}) {
       }
       if (!res.ok) {
         const body = await res.text().catch(() => '');
+        const rateLimited = res.status === 429;
         const err = new Error(
-          `Cloud provider returned HTTP ${res.status}${body ? ` — ${body.slice(0, 200)}` : ''}`
+          rateLimited
+            ? `Cloud provider rate-limited the request (HTTP 429) — free-tier limit reached, try again later`
+            : `Cloud provider returned HTTP ${res.status}${body ? ` — ${body.slice(0, 200)}` : ''}`
         );
-        err.status = res.status === 401 || res.status === 403 ? 401 : 502;
+        // Keep the real status so the hybrid engine can tell a rate
+        // limit apart from a plain failure: 429 falls back to local
+        // and is reported honestly instead of being retried in a loop.
+        err.status = rateLimited ? 429 : res.status === 401 || res.status === 403 ? 401 : 502;
+        err.rateLimited = rateLimited;
         throw err;
       }
       const data = await res.json();
