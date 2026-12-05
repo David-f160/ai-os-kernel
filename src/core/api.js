@@ -17,6 +17,9 @@ import { PROVIDERS } from '../security/key-manager.js';
 import { ThemeManager, themeToCssVars } from '../ui/themes.js';
 import { LayoutManager, WIDGETS } from '../ui/layout.js';
 import { parseRestyle, applyRestyle } from '../ui/restyle.js';
+import { parsePanelRequest, buildPanelFromRequest } from '../ui/panel-intent.js';
+import { PanelManager, runPanelAction } from '../ui/panels.js';
+import { PerformanceManager } from '../ui/performance.js';
 import { scanGames, launchGame } from '../games/games.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +32,23 @@ export function initAPI(app, systemState) {
   // still work instead of crashing.
   const themeManager = systemState.themeManager || (systemState.themeManager = new ThemeManager());
   const layoutManager = systemState.layoutManager || (systemState.layoutManager = new LayoutManager());
+  const panelManager = systemState.panelManager || (systemState.panelManager = new PanelManager());
+  const performanceManager = systemState.performanceManager || (systemState.performanceManager = new PerformanceManager());
+
+  /** The live OS pieces a panel button's action needs. */
+  function panelContext() {
+    return {
+      themeManager,
+      layoutManager,
+      ai: systemState.ai,
+      performance: performanceManager,
+      refreshGames: () => {
+        const result = scanGames();
+        systemState.games = result.games;
+        return result;
+      }
+    };
+  }
 
   // Serve the widget dashboard from the kernel itself, so the look
   // you pick is the look you get at http://localhost:3000/.
@@ -170,6 +190,48 @@ export function initAPI(app, systemState) {
     const aiModel = systemState.ai;
 
     try {
+      // Panel requests ("make me a panel with buttons for …") are
+      // answered locally by a small intent parser — they never go to
+      // the cloud and never need a model. The parser only ever builds
+      // panels out of allowlisted actions; anything it cannot do is
+      // reported in plain words instead of being invented.
+      const panelReq = parsePanelRequest(message);
+      if (panelReq) {
+        const existingIds = panelManager.listPanels().map((p) => p.id);
+        const { panel, skipped } = buildPanelFromRequest(message, existingIds);
+        const skippedNote = skipped.length > 0
+          ? ` I could not add buttons for: ${skipped.join(', ')} — panel buttons can only do the listed safe actions.`
+          : '';
+        if (panel.buttons.length === 0) {
+          return res.json({
+            response: {
+              text: `I could not make a panel from that — I did not recognise any buttons I am allowed to make.${skippedNote} Try "make me a panel with buttons for dark mode and games first".`,
+              type: 'panel',
+              applied: false,
+              backend: 'local',
+              mode: aiModel?.getInfo?.().mode || 'hybrid',
+              scrubbed: false
+            }
+          });
+        }
+        const created = panelManager.createPanel(panel);
+        try { layoutManager.addPanelWidget(created.id); } catch { /* already on screen */ }
+        const buttonList = created.buttons.map((b) => b.label).join(', ');
+        return res.json({
+          response: {
+            text: `Made a panel "${created.title}" with ${created.buttons.length} button(s): ${buttonList}.${skippedNote}`,
+            type: 'panel',
+            applied: true,
+            panel: created,
+            themeId: themeManager.getCurrentTheme().id,
+            layout: layoutManager.getLayout(),
+            backend: 'local',
+            mode: aiModel?.getInfo?.().mode || 'hybrid',
+            scrubbed: false
+          }
+        });
+      }
+
       // Restyle requests ("make it dark", "put my games on the front
       // screen") are answered locally by a small intent parser — they
       // never go to the cloud and never need a model. This runs before
@@ -389,6 +451,64 @@ export function initAPI(app, systemState) {
     const result = launchGame(systemState.games || [], id);
     if (!result.success) return res.status(400).json({ error: result.error });
     res.json(result);
+  });
+
+  // ---- Custom panels: AI-made cards with buttons that flip settings ----
+  // A panel is a definition, not code: buttons may only name actions
+  // from the allowlist in src/ui/panels.js. Definitions are validated
+  // server-side — an unknown action is a 400 and is never stored.
+
+  // List custom panels.
+  app.get('/api/panels', (req, res) => {
+    res.json({ panels: panelManager.listPanels() });
+  });
+
+  // Create a panel from a definition (validated against the allowlist).
+  app.post('/api/panels', validateApiKey, (req, res) => {
+    const panel = req.body?.panel || req.body;
+    try {
+      const created = panelManager.createPanel(panel);
+      try { layoutManager.addPanelWidget(created.id); } catch { /* already on screen */ }
+      res.json({ message: `Panel '${created.title}' created`, panel: created });
+    } catch (error) {
+      res.status(400).json({ error: error.message, details: error.details || undefined });
+    }
+  });
+
+  // Delete a panel — it also leaves the layout.
+  app.delete('/api/panels/:id', validateApiKey, (req, res) => {
+    const { id } = req.params;
+    if (!panelManager.deletePanel(id)) {
+      return res.status(404).json({ error: `Unknown panel: ${id}` });
+    }
+    try { layoutManager.removeWidget(`panel-${id}`); } catch { /* not on screen */ }
+    res.json({ message: `Panel '${id}' deleted` });
+  });
+
+  // Run one button of a panel, by button id only.
+  app.post('/api/panels/:id/action', validateApiKey, (req, res) => {
+    const { buttonId } = req.body || {};
+    if (typeof buttonId !== 'string' || !buttonId) {
+      return res.status(400).json({ error: 'buttonId is required' });
+    }
+    const result = panelManager.runButton(req.params.id, buttonId, panelContext());
+    if (!result.success) return res.status(400).json({ error: result.message });
+    res.json(result);
+  });
+
+  // ---- Performance profile: the "don't lag my PC" settings ----
+
+  app.get('/api/performance', (req, res) => {
+    res.json({ performance: performanceManager.getProfile() });
+  });
+
+  app.post('/api/performance', validateApiKey, (req, res) => {
+    try {
+      const profile = performanceManager.setProfile(req.body || {});
+      res.json({ message: 'Performance profile updated', performance: profile });
+    } catch (error) {
+      res.status(400).json({ error: error.message, details: error.details || undefined });
+    }
   });
 
   // Health check
