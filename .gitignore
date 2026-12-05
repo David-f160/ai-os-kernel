@@ -16,6 +16,9 @@ configs/.master.key
 # paths); the shipped built-in themes live in code, not here.
 configs/layout.json
 configs/themes/
+# Custom panels the AI made for the user (user data, not code).
+configs/panels/
+configs/performance.json
 
 downloads/
 build/rootfs/
