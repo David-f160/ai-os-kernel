@@ -129,7 +129,7 @@
             <label class="muted" for="addWidgetSelect">Add a widget:</label>
             <select id="addWidgetSelect"></select>
             <button class="btn" id="addWidgetBtn">Add</button>
-            <span class="muted">Tip: try asking the chat “make it dark” or “put my games on the front screen”.</span>
+            <span class="muted">Tip: try asking the chat “make it dark” or “put my games on the front screen” — or “make me a panel with buttons for dark mode and games first”.</span>
         </div>
 
         <div class="grid" id="widgetGrid"></div>
@@ -141,6 +141,7 @@
         let layout = null;
         let widgetDefs = {};
         let games = [];
+        let panels = [];
 
         const headers = { 'Content-Type': 'application/json' };
 
@@ -194,6 +195,15 @@
             });
         }
 
+        async function loadPanels() {
+            try {
+                const data = await api('/panels');
+                panels = data.panels || [];
+            } catch (e) {
+                panels = [];
+            }
+        }
+
         async function loadGames() {
             try {
                 const data = await api('/games');
@@ -225,6 +235,13 @@
         }
 
         async function widgetAction(id, act) {
+            // A panel's ✕ deletes the whole panel, not just its place
+            // in the layout — the server removes it from both.
+            if (id.startsWith('panel-') && act === 'remove') {
+                await api(`/panels/${id.slice('panel-'.length)}`, { method: 'DELETE', headers, body: JSON.stringify({ apiKey: API_KEY }) }).catch(() => {});
+                await refresh();
+                return;
+            }
             const idx = layout.widgets.findIndex((w) => w.id === id);
             if (idx === -1) return;
             const widgets = [...layout.widgets];
@@ -254,6 +271,28 @@
         }
 
         function buildWidget(id) {
+            // Custom panels (made by the AI) render as cards whose
+            // buttons call the panel action endpoint and show the result.
+            if (id.startsWith('panel-')) {
+                const panelId = id.slice('panel-'.length);
+                const panel = panels.find((p) => p.id === panelId);
+                if (!panel) return widgetCard(id, 'Panel', `<p class="muted">This panel is gone — remove it with the ✕ above.</p>`);
+                const buttons = panel.buttons.map((b) => `
+                    <button class="btn" data-panel="${escapeHtml(panel.id)}" data-button="${escapeHtml(b.id)}">${escapeHtml(b.label)}</button>`).join(' ');
+                const card = widgetCard(id, panel.title, `
+                    ${panel.description ? `<p class="muted" style="margin-bottom: 10px;">${escapeHtml(panel.description)}</p>` : ''}
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">${buttons}</div>
+                    <p class="muted panel-status" style="margin-top: 10px;"></p>`);
+                card.querySelectorAll('[data-panel]').forEach((btn) => {
+                    btn.addEventListener('click', async () => {
+                        const status = card.querySelector('.panel-status');
+                        const res = await api(`/panels/${btn.dataset.panel}/action`, { method: 'POST', headers, body: JSON.stringify({ buttonId: btn.dataset.button, apiKey: API_KEY }) }).catch((e) => ({ error: e.message }));
+                        if (status) status.textContent = res.error ? res.error : res.message;
+                        if (!res.error) await refresh();
+                    });
+                });
+                return card;
+            }
             switch (id) {
                 case 'games': {
                     const tiles = games.length === 0
@@ -380,7 +419,7 @@
             try {
                 const data = await api('/chat', { method: 'POST', headers, body: JSON.stringify({ message, apiKey: API_KEY }) });
                 addMessage('ai', data.response?.text || 'No response');
-                if (data.response?.type === 'restyle') await refresh();
+                if (data.response?.type === 'restyle' || data.response?.type === 'panel') await refresh();
             } catch (e) {
                 addMessage('ai', 'Sorry, I could not connect to the AI. Please check if the server is running.');
             }
@@ -389,6 +428,7 @@
         async function refresh() {
             await loadThemes();
             await loadGames();
+            await loadPanels();
             await loadLayout();
             loadHardwareInfo();
             loadPresets();
