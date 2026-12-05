@@ -25,13 +25,27 @@
  * getInfo() or /api/ai/status — those only report whether a key is
  * configured (boolean) and the provider/model names.
  *
- * Cloud providers: OpenAI, and OpenRouter — the free way in. An
- * OpenRouter key uses NVIDIA Nemotron 3 Ultra (550B total / 55B
+ * Cloud providers: OpenAI, OpenRouter — the free way in — and Groq.
+ * An OpenRouter key uses NVIDIA Nemotron 3 Ultra (550B total / 55B
  * active, 1M context) with no subscription and no card: 20
  * requests/minute, 50/day free. A 429 from the cloud is a rate
  * limit, not a failure: hybrid mode falls back to local once and
  * says so (reason 'cloud-rate-limited'), never retries in a loop.
  * The OS works fully with no cloud key at all — cloud is optional.
+ *
+ * Free cloud rotation: cloud attempts walk an ordered list of free
+ * provider/models (CLOUD_ROTATION below) instead of a single model.
+ * On a 429 or 5xx from one, the next is tried once, in order, with
+ * no retry loop on any single provider; a provider that just 429'd
+ * is skipped for a short cooldown (in memory only, 60s). If every
+ * cloud option is exhausted, local Ollama answers and the response
+ * says honestly which backend answered and why. Honest limit, stated
+ * in the README too: OpenRouter's 50/day free cap is per account,
+ * shared across ALL its :free models, so rotating OpenRouter models
+ * routes around a saturated model but does not raise the shared daily
+ * cap. Groq carries its own separate quota (1,000 requests/day,
+ * 200,000 tokens/day) and is the step that adds daily capacity.
+ * Local Ollama is the only truly unlimited option.
  *
  * chat() keeps the LocalAIEngine contract: it returns a string. Routing
  * metadata for the last chat is on `this.lastResult`
@@ -52,6 +66,26 @@ function normalizeMode(raw) {
   return mode;
 }
 
+/**
+ * Free cloud rotation, biggest/smartest first. Every entry is a free
+ * model verified against its provider's own source (OpenRouter models
+ * API and Groq rate-limits docs, 2026-12-05). Groq sits second because
+ * it carries its own separate daily quota — OpenRouter's 50/day cap is
+ * shared across all its :free models, so the OpenRouter entries after
+ * it route around a saturated model but do not add daily capacity.
+ * Only entries the user actually configured a key for are ever tried.
+ */
+export const CLOUD_ROTATION = [
+  { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
+  { provider: 'groq', model: 'openai/gpt-oss-120b' },
+  { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
+  { provider: 'openrouter', model: 'google/gemma-4-31b-it:free' },
+  { provider: 'openrouter', model: 'recursive/flint-v1.1:free' }
+];
+
+/** How long a rate-limited rotation entry is skipped (in memory only). */
+export const ROTATION_COOLDOWN_MS = 60000;
+
 export class HybridAIEngine {
   constructor(options = {}) {
     this.mode = normalizeMode(options.mode || process.env.AI_OS_MODE);
@@ -64,6 +98,12 @@ export class HybridAIEngine {
     this.cloudConfigured = false;
     this.cloudProvider = null;
     this.cloudModel = null;
+    // Configured rotation entries ({provider, model}), in CLOUD_ROTATION
+    // order — refreshed from the KeyManager, never holds key values.
+    this.rotationCandidates = [];
+    // In-memory only: `${provider}:${model}` -> timestamp (ms) until
+    // which a rate-limited entry is skipped. Never persisted.
+    this.cooldowns = new Map();
     this.lastResult = null;
     this.model = null;
     this.hardware = null;
@@ -100,31 +140,98 @@ export class HybridAIEngine {
     this.cloudConfigured = false;
     this.cloudProvider = null;
     this.cloudModel = null;
+    this.rotationCandidates = [];
     if (!this.keyManager?.initialized) return;
     try {
-      const keys = await this.keyManager.getAllKeys();
-      const eligible = keys
-        .filter((k) => k.enabled && isCloudCompatibleProvider(k.provider))
-        .sort((a, b) => (b.priority || 0) - (a.priority || 0));
-      if (eligible.length > 0) {
+      const entries = await this.getCloudKeyEntries();
+      this.rotationCandidates = this.buildRotationCandidates(entries);
+      if (this.rotationCandidates.length > 0) {
         this.cloudConfigured = true;
-        this.cloudProvider = eligible[0].provider;
-        // Model name only — resolved again at chat time from the live key.
-        this.cloudModel = this.cloudModelOverride || eligible[0].model || pickCloudModel(eligible[0].provider);
+        // First entry that is not cooling down, else the first entry.
+        const first = this.rotationCandidates.find((c) => !this.isCoolingDown(c.provider, c.model))
+          || this.rotationCandidates[0];
+        this.cloudProvider = first.provider;
+        this.cloudModel = first.model;
       }
     } catch (error) {
       console.warn(`[HybridAI] Could not read cloud keys: ${error.message}`);
     }
   }
 
-  /** Fetch the best decrypted cloud key entry, or null. Key stays local to the caller. */
-  async getCloudKeyEntry() {
-    if (!this.keyManager?.initialized) return null;
+  /** All enabled, decrypted, cloud-compatible key entries, highest priority first. */
+  async getCloudKeyEntries() {
+    if (!this.keyManager?.initialized) return [];
     const keys = await this.keyManager.getAllKeys();
-    const eligible = keys
+    return keys
       .filter((k) => k.enabled && isCloudCompatibleProvider(k.provider) && typeof k.key === 'string' && k.key.length >= 10)
       .sort((a, b) => (b.priority || 0) - (a.priority || 0));
-    return eligible[0] || null;
+  }
+
+  /** Fetch the best decrypted cloud key entry, or null. Key stays local to the caller. */
+  async getCloudKeyEntry() {
+    const entries = await this.getCloudKeyEntries();
+    return entries[0] || null;
+  }
+
+  /**
+   * Ordered rotation candidates from CLOUD_ROTATION that the user
+   * actually configured a key for. All models on one provider share
+   * that provider's key. The AI_OS_CLOUD_MODEL override, if set, only
+   * replaces the model of the first candidate (the primary brain).
+   * Returns [{ provider, model, keyEntry }] — key values stay in the
+   * entries, never in logs or status output.
+   */
+  buildRotationCandidates(keyEntries) {
+    const byProvider = new Map();
+    for (const entry of keyEntries) {
+      if (!byProvider.has(entry.provider)) byProvider.set(entry.provider, entry);
+    }
+    const candidates = [];
+    for (const step of CLOUD_ROTATION) {
+      const keyEntry = byProvider.get(step.provider);
+      if (!keyEntry) continue;
+      if (candidates.some((c) => c.provider === step.provider && c.model === step.model)) continue;
+      candidates.push({ provider: step.provider, model: step.model, keyEntry });
+    }
+    // Providers with a configured key that are not part of the free
+    // rotation (e.g. a paid OpenAI key) still work, appended after it,
+    // using the stored model or that provider's best model.
+    for (const entry of keyEntries) {
+      if (CLOUD_ROTATION.some((s) => s.provider === entry.provider)) continue;
+      if (candidates.some((c) => c.provider === entry.provider)) continue;
+      const model = entry.model || pickCloudModel(entry.provider);
+      if (!model) continue;
+      candidates.push({ provider: entry.provider, model, keyEntry: entry });
+    }
+    if (candidates.length > 0 && this.cloudModelOverride) {
+      candidates[0] = { ...candidates[0], model: this.cloudModelOverride };
+    }
+    return candidates;
+  }
+
+  /** True while a rate-limited rotation entry is still in its cooldown. */
+  isCoolingDown(provider, model) {
+    const until = this.cooldowns.get(`${provider}:${model}`);
+    if (!until) return false;
+    if (Date.now() >= until) {
+      this.cooldowns.delete(`${provider}:${model}`);
+      return false;
+    }
+    return true;
+  }
+
+  /** Mark a rotation entry rate-limited: skip it until the cooldown ends. */
+  markRateLimited(provider, model) {
+    this.cooldowns.set(`${provider}:${model}`, Date.now() + ROTATION_COOLDOWN_MS);
+  }
+
+  /** Rotation status for /api/ai/status — names + availability only, never keys. */
+  getRotationStatus() {
+    return this.rotationCandidates.map((c) => ({
+      provider: c.provider,
+      model: c.model,
+      available: !this.isCoolingDown(c.provider, c.model)
+    }));
   }
 
   /**
@@ -146,8 +253,8 @@ export class HybridAIEngine {
       this.lastResult = {
         backend,
         mode: this.mode,
-        provider: backend === 'cloud' ? this.cloudProvider : null,
-        model: backend === 'cloud' ? this.cloudModel : info.model,
+        provider: backend === 'cloud' ? (extra.provider || this.cloudProvider) : null,
+        model: backend === 'cloud' ? (extra.model || this.cloudModel) : info.model,
         scrubbed: scrub.scrubbed,
         sensitive: scrub.sensitive,
         ...extra
@@ -196,68 +303,95 @@ export class HybridAIEngine {
     }
 
     // Cloud is allowed from here on (hybrid or cloud mode, scrubbed text).
-    // Refresh the live config from the key just fetched, so a key added
+    // Refresh the live config from the keys just fetched, so a key added
     // while the kernel is running (POST /api/keys) takes effect without
     // a restart. Only names/booleans are stored — never the key itself.
-    const keyEntry = await this.getCloudKeyEntry();
-    this.cloudConfigured = !!keyEntry;
-    if (keyEntry) {
-      this.cloudProvider = keyEntry.provider;
-      this.cloudModel = this.cloudModelOverride || keyEntry.model || pickCloudModel(keyEntry.provider);
+    // The rotation only ever tries providers the user configured a key for.
+    const keyEntries = await this.getCloudKeyEntries();
+    this.rotationCandidates = this.buildRotationCandidates(keyEntries);
+    const candidates = this.rotationCandidates.filter((c) => !this.isCoolingDown(c.provider, c.model));
+    this.cloudConfigured = this.rotationCandidates.length > 0;
+    if (this.rotationCandidates.length > 0) {
+      const first = candidates[0] || this.rotationCandidates[0];
+      this.cloudProvider = first.provider;
+      this.cloudModel = first.model;
     } else {
       this.cloudProvider = null;
       this.cloudModel = null;
     }
-    if (!keyEntry) {
+    if (candidates.length === 0) {
       if (this.mode === 'cloud') {
         const err = new Error(
-          'Cloud mode is on but no cloud API key is configured. Add one with POST /api/keys ' +
-          '(provider "openai" or "openrouter" — OpenRouter with the free Nemotron model needs no subscription), ' +
-          'or switch AI_OS_MODE to hybrid/local.'
+          this.rotationCandidates.length > 0
+            ? 'Cloud mode is on but every configured cloud provider is cooling down after a rate limit — wait a minute and try again, or switch AI_OS_MODE to hybrid/local.'
+            : 'Cloud mode is on but no cloud API key is configured. Add one with POST /api/keys ' +
+              '(provider "openrouter" for the free Nemotron model or "groq" for the free gpt-oss-120b model — ' +
+              'both need no subscription), or switch AI_OS_MODE to hybrid/local.'
         );
         err.status = 503;
         throw err;
       }
-      return chatLocal('no-cloud-key');
+      return chatLocal(this.rotationCandidates.length > 0 ? 'cloud-cooling-down' : 'no-cloud-key');
     }
 
-    // Build the cloud client fresh per attempt so a rotated/removed key
-    // is picked up immediately; the key lives only in its closure.
-    let cloud;
-    try {
-      cloud = createCloudModel(keyEntry, {
-        model: this.cloudModelOverride || keyEntry.model || undefined,
-        timeoutMs: this.cloudTimeoutMs
-      });
-    } catch (error) {
-      if (this.mode === 'cloud') throw error;
-      console.log(`[HybridAI] Cloud client could not start (${error.message}) — answering locally`);
-      return chatLocal('cloud-unavailable');
+    // Walk the rotation in order: each candidate is tried ONCE, in order.
+    // A 429 or 5xx marks that entry rate-limited (60s in-memory cooldown)
+    // and moves on to the next — never a retry loop on one provider.
+    // The key lives only in each client's closure.
+    let lastError = null;
+    let sawRateLimit = false;
+    for (const candidate of candidates) {
+      let cloud;
+      try {
+        cloud = createCloudModel(candidate.keyEntry, {
+          model: candidate.model,
+          timeoutMs: this.cloudTimeoutMs
+        });
+      } catch (error) {
+        console.log(`[HybridAI] Cloud client for ${candidate.provider} (${candidate.model}) could not start (${error.message}) — trying next rotation entry`);
+        lastError = error;
+        continue;
+      }
+      try {
+        const text = await cloud.chat(scrub.text);
+        this.cloudProvider = cloud.provider;
+        this.cloudModel = cloud.model;
+        setResult('cloud', {
+          reason: scrub.scrubbed ? 'cloud-scrubbed' : 'cloud',
+          provider: cloud.provider,
+          model: cloud.model
+        });
+        return text;
+      } catch (error) {
+        lastError = error;
+        if (error.status === 429 || error.rateLimited || error.status === 502) {
+          if (error.status === 429 || error.rateLimited) sawRateLimit = true;
+          this.markRateLimited(candidate.provider, candidate.model);
+          console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) ${error.status === 429 || error.rateLimited ? 'rate-limited (HTTP 429)' : 'failed'} — trying next rotation entry`);
+        } else {
+          console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) failed (${error.message}) — trying next rotation entry`);
+        }
+      }
     }
-    this.cloudProvider = cloud.provider;
-    this.cloudModel = cloud.model;
 
-    try {
-      const text = await cloud.chat(scrub.text);
-      setResult('cloud', { reason: scrub.scrubbed ? 'cloud-scrubbed' : 'cloud' });
-      return text;
-    } catch (error) {
-      if (this.mode === 'cloud') {
-        // Cloud-only: fail clearly, never pretend a mock answer is cloud.
-        const err = new Error(`Cloud request failed: ${error.message}`);
-        err.status = error.status || 502;
-        err.rateLimited = !!error.rateLimited;
-        throw err;
-      }
-      // A 429 is a rate limit, not a broken provider: fall back to
-      // local once and say so — never retry the cloud in a loop.
-      if (error.status === 429 || error.rateLimited) {
-        console.log('[HybridAI] Cloud rate-limited (HTTP 429, free-tier limit) — falling back to local Ollama, try again later');
-        return chatLocal('cloud-rate-limited');
-      }
-      console.log(`[HybridAI] Cloud failed (${error.message}) — falling back to local Ollama`);
-      return chatLocal('cloud-failed');
+    // Every cloud option in the rotation was tried once and failed.
+    if (this.mode === 'cloud') {
+      // Cloud-only: fail clearly, never pretend a mock answer is cloud.
+      const err = new Error(
+        sawRateLimit
+          ? `Cloud request failed: every configured cloud provider is rate-limited right now (${lastError?.message || 'HTTP 429'}) — try again later, or switch AI_OS_MODE to hybrid/local.`
+          : `Cloud request failed: ${lastError?.message || 'all cloud providers failed'}`
+      );
+      err.status = sawRateLimit ? 429 : lastError?.status || 502;
+      err.rateLimited = sawRateLimit;
+      throw err;
     }
+    if (sawRateLimit) {
+      console.log('[HybridAI] Every cloud provider rate-limited — falling back to local Ollama, try again later');
+      return chatLocal('cloud-rate-limited');
+    }
+    console.log(`[HybridAI] Every cloud provider failed (${lastError?.message || 'unknown error'}) — falling back to local Ollama`);
+    return chatLocal('cloud-failed');
   }
 
   getInfo() {
@@ -270,6 +404,7 @@ export class HybridAIEngine {
       cloudConfigured: this.cloudConfigured,
       cloudProvider: this.cloudConfigured ? this.cloudProvider : null,
       cloudModel: this.cloudConfigured ? this.cloudModel : null,
+      cloudProviders: this.getRotationStatus(),
       lastBackend: this.lastResult?.backend || null,
       lastScrubbed: this.lastResult?.scrubbed ?? false
     };
