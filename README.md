@@ -201,6 +201,52 @@ anything is sent, and the provider still sees the scrubbed prompt it
 answers. If that bothers you, use `AI_OS_MODE=local` and keep
 everything on your own machine.
 
+### Free cloud rotation — no limits, no subscription
+
+One free model alone always has a cap, so the engine does not bet on
+just one. Cloud attempts walk an **ordered rotation of free models**,
+biggest/smartest first, and each one is tried once, in order:
+
+1. **OpenRouter — NVIDIA Nemotron 3 Ultra** (`nvidia/nemotron-3-ultra-550b-a55b:free`, 550B/55B, 1M context)
+2. **Groq — OpenAI gpt-oss-120b** (`openai/gpt-oss-120b`, 120B, 131K context)
+3. **OpenRouter — NVIDIA Nemotron 3.5 Super VL** (`nvidia/nemotron-3.5-super-vl:free`, 120B/12B, 1M context)
+4. **OpenRouter — Google Gemma 4 31B** (`google/gemma-4-31b-it:free`, 31B, 262K context)
+5. **OpenRouter — Recursive Flint 1.1** (`recursive/flint-v1.1:free`, ~40B/2.5B, 262K context, built for coding)
+
+Then local Ollama, then the labelled mock. All five models were
+verified against their providers' own sources on 2026-12-05
+(OpenRouter's models API, Groq's rate-limits docs). Only providers
+you actually added a free key for are ever tried — all OpenRouter
+models share your one OpenRouter key, Groq needs its own free key:
+
+```bash
+# Add your free Groq key while the kernel is running (no card needed)
+curl -X POST http://localhost:3000/api/keys \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "groq", "key": "<your-free-groq-key>", "apiUrl": "https://api.groq.com/openai/v1", "priority": 5}'
+```
+
+How it behaves when a limit is hit: a **429 or 5xx** from one entry
+moves on to the next, once each, with no retry loop. A provider that
+just rate-limited you is skipped for a **60-second cooldown** (kept in
+memory only, never written to disk). If every cloud entry is out, local
+Ollama answers and the response says honestly which backend answered
+and why (`reason: "cloud-rate-limited"`). The response never pretends
+a fallback answer came from Nemotron.
+
+**The honest limit, stated plainly:** OpenRouter's **50/day free cap
+is per account, shared across ALL its `:free` models** — rotating
+between OpenRouter models routes around a *saturated* model, but it
+does not give you 50 more requests a day. Groq is the step that adds
+real daily capacity: its own separate quota of **30 requests/min,
+1,000 requests/day, 8,000 tokens/min, 200,000 tokens/day** (the token
+cap is the binding one in practice — roughly 40–60 long answers a
+day). And the only truly unlimited option is **local Ollama** — it has
+no cap at all, which is why it is the base of the OS, not a backup.
+`/api/ai/status` reports the rotation as `cloudProviders`, a list of
+`{provider, model, available}` — so you can see at a glance which
+free brains are ready and which are cooling down.
+
 ### The privacy rule, in plain words
 
 Before **any** prompt goes to the cloud, PrivacyAI scrubs it:
