@@ -25,6 +25,14 @@
  * getInfo() or /api/ai/status — those only report whether a key is
  * configured (boolean) and the provider/model names.
  *
+ * Cloud providers: OpenAI, and OpenRouter — the free way in. An
+ * OpenRouter key uses NVIDIA Nemotron 3 Ultra (550B total / 55B
+ * active, 1M context) with no subscription and no card: 20
+ * requests/minute, 50/day free. A 429 from the cloud is a rate
+ * limit, not a failure: hybrid mode falls back to local once and
+ * says so (reason 'cloud-rate-limited'), never retries in a loop.
+ * The OS works fully with no cloud key at all — cloud is optional.
+ *
  * chat() keeps the LocalAIEngine contract: it returns a string. Routing
  * metadata for the last chat is on `this.lastResult`
  * ({ backend, mode, provider, model, scrubbed, sensitive, reason }).
@@ -204,7 +212,8 @@ export class HybridAIEngine {
       if (this.mode === 'cloud') {
         const err = new Error(
           'Cloud mode is on but no cloud API key is configured. Add one with POST /api/keys ' +
-          '(provider "openai"), or switch AI_OS_MODE to hybrid/local.'
+          '(provider "openai" or "openrouter" — OpenRouter with the free Nemotron model needs no subscription), ' +
+          'or switch AI_OS_MODE to hybrid/local.'
         );
         err.status = 503;
         throw err;
@@ -237,7 +246,14 @@ export class HybridAIEngine {
         // Cloud-only: fail clearly, never pretend a mock answer is cloud.
         const err = new Error(`Cloud request failed: ${error.message}`);
         err.status = error.status || 502;
+        err.rateLimited = !!error.rateLimited;
         throw err;
+      }
+      // A 429 is a rate limit, not a broken provider: fall back to
+      // local once and say so — never retry the cloud in a loop.
+      if (error.status === 429 || error.rateLimited) {
+        console.log('[HybridAI] Cloud rate-limited (HTTP 429, free-tier limit) — falling back to local Ollama, try again later');
+        return chatLocal('cloud-rate-limited');
       }
       console.log(`[HybridAI] Cloud failed (${error.message}) — falling back to local Ollama`);
       return chatLocal('cloud-failed');
