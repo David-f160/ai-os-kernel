@@ -5,432 +5,364 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI OS Dashboard</title>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            color: #eee;
+            font-family: var(--theme-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+            background: var(--theme-bg, #0f172a);
+            color: var(--theme-text, #f1f5f9);
             min-height: 100vh;
         }
 
-        .dashboard {
-            max-width: 1400px;
-            margin: 0 auto;
-            padding: 20px;
-        }
+        .dashboard { max-width: 1400px; margin: 0 auto; padding: 20px; }
 
         .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 30px;
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 16px; flex-wrap: wrap;
+            margin-bottom: var(--theme-gap, 16px);
             padding: 20px;
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 16px;
-            backdrop-filter: blur(10px);
+            background: var(--theme-surface, #1e293b);
+            border-radius: var(--theme-radius, 16px);
         }
 
-        h1 {
-            font-size: 2rem;
-            background: linear-gradient(45deg, #3b82f6, #8b5cf6, #10b981);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
+        h1 { font-size: 2rem; color: var(--theme-accent, #3b82f6); }
 
-        .status-indicator {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
+        .header-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
-        .status-dot {
-            width: 12px;
-            height: 12px;
-            background: #10b981;
-            border-radius: 50%;
-            animation: pulse 2s infinite;
-        }
+        .status-indicator { display: flex; align-items: center; gap: 8px; }
+        .status-dot { width: 12px; height: 12px; background: #10b981; border-radius: 50%; animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.5; }
-        }
+        /* Layout: 'rows' puts the games widget full-width on top. */
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--theme-gap, 16px); }
+        .grid.rows { grid-template-columns: repeat(12, 1fr); }
+        .grid.rows .widget { grid-column: span 6; }
+        .grid.rows .widget.size-wide { grid-column: span 12; }
+        .grid.rows .widget.size-small { grid-column: span 3; }
+        .grid.rows .widget.size-large { grid-column: span 8; }
+        .grid.rows .widget.size-medium { grid-column: span 4; }
+        .widget.size-wide { grid-column: 1 / -1; }
 
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 20px;
-        }
-
-        .card {
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 16px;
+        .widget {
+            background: var(--theme-surface, #1e293b);
+            border-radius: var(--theme-radius, 16px);
             padding: 20px;
-            backdrop-filter: blur(10px);
             border: 1px solid rgba(255, 255, 255, 0.1);
         }
 
-        .card h2 {
-            font-size: 1.2rem;
-            margin-bottom: 16px;
-            color: #fff;
+        .widget-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .widget-head h2 { font-size: 1.2rem; }
+        .widget-controls { display: flex; gap: 4px; }
+        .widget-controls button {
+            background: transparent; border: 1px solid rgba(255,255,255,0.2);
+            color: var(--theme-muted, #94a3b8); border-radius: 6px;
+            cursor: pointer; padding: 2px 8px; font-size: 0.85rem;
         }
-
-        .preset-card {
-            cursor: pointer;
-            transition: all 0.3s ease;
-        }
-
-        .preset-card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-        }
+        .widget-controls button:hover { color: var(--theme-text, #fff); border-color: var(--theme-accent, #3b82f6); }
 
         .btn {
-            background: linear-gradient(45deg, #3b82f6, #8b5cf6);
-            border: none;
-            padding: 12px 24px;
-            border-radius: 8px;
-            color: white;
-            cursor: pointer;
-            font-size: 1rem;
-            transition: all 0.3s ease;
+            background: var(--theme-accent, #3b82f6); border: none; padding: 12px 24px;
+            border-radius: 8px; color: white; cursor: pointer; font-size: 1rem;
         }
-
-        .btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 5px 20px rgba(59, 130, 246, 0.4);
-        }
-
-        .btn:active {
-            transform: translateY(0);
-        }
-
-        .input-group {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            margin-bottom: 16px;
-        }
+        .btn:hover { opacity: 0.9; }
 
         input, textarea, select {
-            padding: 12px;
-            border-radius: 8px;
+            padding: 12px; border-radius: 8px;
             border: 1px solid rgba(255, 255, 255, 0.2);
-            background: rgba(0, 0, 0, 0.3);
-            color: #fff;
-            font-size: 1rem;
+            background: rgba(0, 0, 0, 0.3); color: var(--theme-text, #fff); font-size: 1rem;
         }
+        input:focus, select:focus { outline: none; border-color: var(--theme-accent, #3b82f6); }
 
-        input:focus, textarea:focus, select:focus {
-            outline: none;
-            border-color: #3b82f6;
-            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
-        }
-
-        .preset-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 12px;
-        }
-
+        .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
         .preset-option {
-            padding: 15px;
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 8px;
+            padding: 15px; background: rgba(255, 255, 255, 0.05); border-radius: 8px;
             cursor: pointer;
-            transition: all 0.2s ease;
         }
+        .preset-option:hover { background: rgba(59, 130, 246, 0.2); }
 
-        .preset-option:hover {
-            background: rgba(59, 130, 246, 0.2);
-            border-left: 4px solid #3b82f6;
-        }
+        .hardware-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+        .hardware-item { background: rgba(0, 0, 0, 0.2); padding: 10px; border-radius: 8px; }
+        .hardware-label { font-size: 0.8rem; color: var(--theme-muted, #94a3b8); margin-bottom: 4px; }
+        .hardware-value { font-size: 1.2rem; font-weight: bold; }
 
-        .hardware-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 12px;
+        /* Games row: big launch tiles. */
+        .games-row { display: flex; gap: var(--theme-gap, 16px); flex-wrap: wrap; }
+        .game-tile {
+            flex: 1 1 160px; max-width: 220px; min-height: 120px;
+            background: rgba(0, 0, 0, 0.25); border: 2px solid transparent;
+            border-radius: var(--theme-radius, 16px); padding: 16px;
+            cursor: pointer; display: flex; flex-direction: column;
+            justify-content: space-between; text-align: left; color: var(--theme-text, #fff);
         }
+        .game-tile:hover { border-color: var(--theme-accent, #3b82f6); transform: translateY(-3px); }
+        .game-tile .game-name { font-weight: bold; font-size: 1.05rem; }
+        .game-tile .game-source { font-size: 0.8rem; color: var(--theme-muted, #94a3b8); }
+        .games-empty { color: var(--theme-muted, #94a3b8); }
 
-        .hardware-item {
-            background: rgba(0, 0, 0, 0.2);
-            padding: 10px;
-            border-radius: 8px;
-        }
+        .message-container { max-height: 300px; overflow-y: auto; margin-bottom: 20px; padding: 10px; }
+        .message { padding: 10px 15px; border-radius: 12px; margin-bottom: 10px; max-width: 85%; }
+        .message.user { background: rgba(59, 130, 246, 0.2); margin-left: auto; }
+        .message.ai { background: rgba(255, 255, 255, 0.1); }
+        .chat-input { display: flex; gap: 10px; }
+        .chat-input input { flex: 1; }
 
-        .hardware-label {
-            font-size: 0.8rem;
-            color: #888;
-            margin-bottom: 4px;
-        }
-
-        .hardware-value {
-            font-size: 1.2rem;
-            font-weight: bold;
-        }
-
-        .voice-btn {
-            width: 60px;
-            height: 60px;
-            border-radius: 50%;
-            background: linear-gradient(45deg, #8b5cf6, #3b82f6);
-            border: none;
-            color: white;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.5rem;
-            transition: all 0.3s ease;
-            margin-left: 10px;
-        }
-
-        .voice-btn.listening {
-            animation: pulse 1s infinite;
-            box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.7);
-        }
-
-        .message-container {
-            max-height: 300px;
-            overflow-y: auto;
-            margin-bottom: 20px;
-            padding: 10px;
-        }
-
-        .message {
-            padding: 10px 15px;
-            border-radius: 12px;
-            margin-bottom: 10px;
-            max-width: 80%;
-        }
-
-        .message.user {
-            background: rgba(59, 130, 246, 0.2);
-            align-self: flex-end;
-            margin-left: auto;
-        }
-
-        .message.ai {
-            background: rgba(255, 255, 255, 0.1);
-            align-self: flex-start;
-        }
-
-        .chat-input {
-            display: flex;
-            gap: 10px;
-        }
-
-        .chat-input input {
-            flex: 1;
-        }
+        .clock-big { font-size: 2.2rem; font-weight: bold; }
+        .muted { color: var(--theme-muted, #94a3b8); }
+        .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: var(--theme-gap, 16px); }
     </style>
 </head>
 <body>
     <div class="dashboard">
         <div class="header">
             <div>
-                <h1>🤖 AI OS Dashboard</h1>
-                <p>Intelligent Computer Customization</p>
+                <h1>AI OS Dashboard</h1>
+                <p class="muted">Your computer, your way — move things around, pick a theme, or just ask the AI.</p>
             </div>
-            <div class="status-indicator">
-                <div class="status-dot"></div>
-                <span>Online</span>
-                <button class="voice-btn" id="voiceBtn" title="Voice Command">🎙️</button>
-            </div>
-        </div>
-
-        <div class="grid">
-            <!-- Hardware Info Card -->
-            <div class="card">
-                <h2>💻 Hardware Info</h2>
-                <div class="hardware-grid" id="hardwareGrid">
-                    <div class="hardware-item">
-                        <div class="hardware-label">CPU Score</div>
-                        <div class="hardware-value" id="cpuScore">-</div>
-                    </div>
-                    <div class="hardware-item">
-                        <div class="hardware-label">RAM</div>
-                        <div class="hardware-value" id="ram">- GB</div>
-                    </div>
-                    <div class="hardware-item">
-                        <div class="hardware-label">Model Score</div>
-                        <div class="hardware-value" id="modelScore">-</div>
-                    </div>
-                    <div class="hardware-item">
-                        <div class="hardware-label">AI Ready</div>
-                        <div class="hardware-value" id="aiReady">-</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Quick Presets Card -->
-            <div class="card">
-                <h2>⚡ Quick Presets</h2>
-                <p>Click a preset to instantly customize your computer</p>
-                <div class="preset-grid" id="presetGrid">
-                    <div class="preset-option" data-preset="coding">
-                        💻 Coding Setup
-                    </div>
-                    <div class="preset-option" data-preset="gaming">
-                        🎮 Gaming Setup
-                    </div>
-                    <div class="preset-option" data-preset="media">
-                        🎬 Media Center
-                    </div>
-                    <div class="preset-option" data-preset="education">
-                        📚 Education Setup
-                    </div>
-                    <div class="preset-option" data-preset="creative">
-                        🎨 Creative Studio
-                    </div>
-                    <div class="preset-option" data-preset="productivity">
-                        📈 Productivity
-                    </div>
-                </div>
-            </div>
-
-            <!-- Custom Setup Card -->
-            <div class="card">
-                <h2>🎨 Custom Setup</h2>
-                <p>Describe how you want your computer configured</p>
-                <div class="message-container" id="messageContainer">
-                    <div class="message ai">Hello! I'm your AI OS assistant. Tell me how you'd like your computer to be set up!</div>
-                </div>
-                <div class="chat-input">
-                    <input type="text" id="userInput" placeholder="e.g., Make my desktop blue with VSCode and Chrome...">
-                    <button class="btn" id="sendBtn">Send</button>
-                </div>
-            </div>
-
-            <!-- WiFi Status Card -->
-            <div class="card">
-                <h2>📶 WiFi Status</h2>
-                <div id="wifiStatus">
-                    <p>Status: <span id="wifiConnected">Not connected</span></p>
-                    <p>SSID: <span id="wifiSSID">-</span></p>
-                </div>
-                <button class="btn" id="scanWiFi" style="margin-top: 10px;">Scan Networks</button>
+            <div class="header-controls">
+                <div class="status-indicator"><div class="status-dot"></div><span>Online</span></div>
+                <select id="themeSelect" title="Theme"></select>
+                <button class="btn" id="resetBtn" title="Reset to the default look and layout">Reset look</button>
             </div>
         </div>
+
+        <div class="toolbar">
+            <label class="muted" for="addWidgetSelect">Add a widget:</label>
+            <select id="addWidgetSelect"></select>
+            <button class="btn" id="addWidgetBtn">Add</button>
+            <span class="muted">Tip: try asking the chat “make it dark” or “put my games on the front screen”.</span>
+        </div>
+
+        <div class="grid" id="widgetGrid"></div>
     </div>
 
     <script>
-        // API Key (in production, this would be set securely)
         const API_KEY = 'demo-api-key';
         const BASE_URL = 'http://localhost:3000/api';
+        let layout = null;
+        let widgetDefs = {};
+        let games = [];
 
-        // Initialize dashboard
-        document.addEventListener('DOMContentLoaded', () => {
-            loadHardwareInfo();
-            loadPresets();
-            loadWiFiStatus();
-        });
+        const headers = { 'Content-Type': 'application/json' };
 
-        // Load hardware info
+        function api(path, options = {}) {
+            return fetch(`${BASE_URL}${path}`, options).then(async (r) => {
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) throw new Error(data.error || `Request failed: ${r.status}`);
+                return data;
+            });
+        }
+
+        function applyThemeCss(theme) {
+            const vars = theme.cssVars || {};
+            for (const [key, value] of Object.entries(vars)) {
+                document.documentElement.style.setProperty(key, value);
+            }
+            document.getElementById('widgetGrid').classList.toggle('rows', theme.layout === 'rows');
+        }
+
+        async function loadThemes() {
+            const data = await api('/themes');
+            applyThemeCss(data.current);
+            const select = document.getElementById('themeSelect');
+            select.innerHTML = '';
+            data.themes.forEach((t) => {
+                const opt = document.createElement('option');
+                opt.value = t.id;
+                opt.textContent = t.name + (t.current ? ' ✓' : '');
+                if (t.current) opt.selected = true;
+                select.appendChild(opt);
+            });
+            select.onchange = async () => {
+                await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId: select.value, apiKey: API_KEY }) });
+                await refresh();
+            };
+        }
+
+        async function loadLayout() {
+            const data = await api('/layout');
+            layout = data.layout;
+            widgetDefs = data.widgets;
+            renderWidgets();
+            const select = document.getElementById('addWidgetSelect');
+            select.innerHTML = '';
+            Object.values(widgetDefs).forEach((w) => {
+                if (layout.widgets.some((x) => x.id === w.id)) return;
+                const opt = document.createElement('option');
+                opt.value = w.id;
+                opt.textContent = w.name;
+                select.appendChild(opt);
+            });
+        }
+
+        async function loadGames() {
+            try {
+                const data = await api('/games');
+                games = data.games || [];
+            } catch (e) {
+                games = [];
+            }
+        }
+
+        function widgetCard(id, title, innerHtml) {
+            const div = document.createElement('div');
+            div.className = 'widget';
+            const size = (layout.widgets.find((w) => w.id === id) || {}).size || 'medium';
+            div.classList.add(`size-${size}`);
+            div.innerHTML = `
+                <div class="widget-head"><h2>${title}</h2>
+                    <div class="widget-controls">
+                        <button data-act="up" title="Move up">↑</button>
+                        <button data-act="down" title="Move down">↓</button>
+                        <button data-act="size" title="Change size">⤢</button>
+                        <button data-act="remove" title="Remove widget">✕</button>
+                    </div>
+                </div>
+                <div class="widget-body">${innerHtml}</div>`;
+            div.querySelectorAll('[data-act]').forEach((btn) => {
+                btn.addEventListener('click', () => widgetAction(id, btn.dataset.act));
+            });
+            return div;
+        }
+
+        async function widgetAction(id, act) {
+            const idx = layout.widgets.findIndex((w) => w.id === id);
+            if (idx === -1) return;
+            const widgets = [...layout.widgets];
+            if (act === 'up' && idx > 0) {
+                [widgets[idx - 1], widgets[idx]] = [widgets[idx], widgets[idx - 1]];
+            } else if (act === 'down' && idx < widgets.length - 1) {
+                [widgets[idx + 1], widgets[idx]] = [widgets[idx], widgets[idx + 1]];
+            } else if (act === 'remove') {
+                widgets.splice(idx, 1);
+            } else if (act === 'size') {
+                const sizes = ['small', 'medium', 'large', 'wide'];
+                const next = sizes[(sizes.indexOf(widgets[idx].size) + 1) % sizes.length];
+                widgets[idx] = { ...widgets[idx], size: next };
+            } else {
+                return;
+            }
+            await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+            await refresh();
+        }
+
+        function renderWidgets() {
+            const grid = document.getElementById('widgetGrid');
+            grid.innerHTML = '';
+            for (const w of layout.widgets) {
+                grid.appendChild(buildWidget(w.id));
+            }
+        }
+
+        function buildWidget(id) {
+            switch (id) {
+                case 'games': {
+                    const tiles = games.length === 0
+                        ? `<p class="games-empty">No games found — install a game (for example via Steam) and it will show up here as a tile.</p>`
+                        : `<div class="games-row">${games.map((g) => `
+                            <button class="game-tile" data-game="${g.id}">
+                                <span class="game-name">${escapeHtml(g.name)}</span>
+                                <span class="game-source">${escapeHtml(g.source)}</span>
+                            </button>`).join('')}</div>`;
+                    const card = widgetCard(id, 'Games', tiles);
+                    card.querySelectorAll('[data-game]').forEach((btn) => {
+                        btn.addEventListener('click', async () => {
+                            const res = await api('/games/launch', { method: 'POST', headers, body: JSON.stringify({ id: btn.dataset.game, apiKey: API_KEY }) }).catch((e) => ({ error: e.message }));
+                            alert(res.error ? `Could not launch: ${res.error}` : res.message);
+                        });
+                    });
+                    return card;
+                }
+                case 'clock':
+                    return widgetCard(id, 'Clock', `<div class="clock-big" id="clockTime">--:--</div><div class="muted" id="clockDate"></div>`);
+                case 'chat':
+                    return widgetCard(id, 'AI Chat', `
+                        <div class="message-container" id="messageContainer">
+                            <div class="message ai">Hello! Tell me how you want your computer to look — try “make it dark” or “put my games on the front screen”.</div>
+                        </div>
+                        <div class="chat-input">
+                            <input type="text" id="userInput" placeholder="e.g. Make it minimal, big tiles, no clutter...">
+                            <button class="btn" id="sendBtn">Send</button>
+                        </div>`);
+                case 'stats':
+                    return widgetCard(id, 'System Stats', `
+                        <div class="hardware-grid">
+                            <div class="hardware-item"><div class="hardware-label">CPU Score</div><div class="hardware-value" id="cpuScore">-</div></div>
+                            <div class="hardware-item"><div class="hardware-label">RAM</div><div class="hardware-value" id="ram">- GB</div></div>
+                            <div class="hardware-item"><div class="hardware-label">Model</div><div class="hardware-value" id="modelScore">-</div></div>
+                            <div class="hardware-item"><div class="hardware-label">AI Ready</div><div class="hardware-value" id="aiReady">-</div></div>
+                        </div>`);
+                case 'apps':
+                    return widgetCard(id, 'Apps & Presets', `<p class="muted">Click a preset to instantly customize your computer</p><div class="preset-grid" id="presetGrid"></div>`);
+                case 'wifi':
+                    return widgetCard(id, 'WiFi Status', `
+                        <p>Status: <span id="wifiConnected">Not connected</span></p>
+                        <p>SSID: <span id="wifiSSID">-</span></p>
+                        <button class="btn" id="scanWiFi" style="margin-top: 10px;">Scan Networks</button>`);
+                case 'music':
+                    return widgetCard(id, 'Music', `<p class="muted">Nothing playing. Connect your music player here — this widget is a placeholder for now.</p>`);
+                default:
+                    return widgetCard(id, widgetDefs[id]?.name || id, `<p class="muted">Unknown widget.</p>`);
+            }
+        }
+
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        function tickClock() {
+            const now = new Date();
+            const t = document.getElementById('clockTime');
+            if (t) t.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const d = document.getElementById('clockDate');
+            if (d) d.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+        }
+
         async function loadHardwareInfo() {
             try {
-                const res = await fetch(`${BASE_URL}/hardware`);
-                const data = await res.json();
-
-                document.getElementById('cpuScore').textContent = data.hardware.score;
-                document.getElementById('ram').textContent = data.hardware.ram;
-                document.getElementById('modelScore').textContent = 'Calculating...';
-
-                // Calculate model recommendation
+                const data = await api('/hardware');
+                const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+                set('cpuScore', data.hardware.score);
+                set('ram', data.hardware.ram);
                 const score = data.hardware.score;
-                if (score >= 100) {
-                    document.getElementById('modelScore').textContent = '70B (Large)';
-                    document.getElementById('aiReady').textContent = '✅ Excellent';
-                } else if (score >= 70) {
-                    document.getElementById('modelScore').textContent = '8B (Medium)';
-                    document.getElementById('aiReady').textContent = '✅ Good';
-                } else if (score >= 40) {
-                    document.getElementById('modelScore').textContent = '1B (Small)';
-                    document.getElementById('aiReady').textContent = '✅ Adequate';
-                } else {
-                    document.getElementById('modelScore').textContent = '500MB (Tiny)';
-                    document.getElementById('aiReady').textContent = '⚠️ Limited';
-                }
+                set('modelScore', score >= 100 ? '70B (Large)' : score >= 70 ? '8B (Medium)' : score >= 40 ? '1B (Small)' : '500MB (Tiny)');
+                set('aiReady', score >= 40 ? '✅ Good' : '⚠️ Limited');
             } catch (e) {
-                document.getElementById('aiReady').textContent = '❌ Offline';
+                const el = document.getElementById('aiReady');
+                if (el) el.textContent = '❌ Offline';
             }
         }
 
-        // Load presets
         async function loadPresets() {
+            const grid = document.getElementById('presetGrid');
+            if (!grid) return;
             try {
-                const res = await fetch(`${BASE_URL}/presets`);
-                const data = await res.json();
-
-                const grid = document.getElementById('presetGrid');
+                const data = await api('/presets');
                 grid.innerHTML = '';
-
-                data.presets.forEach(preset => {
+                data.presets.forEach((preset) => {
                     const div = document.createElement('div');
                     div.className = 'preset-option';
-                    div.dataset.preset = preset.name;
-                    div.innerHTML = `<strong>${preset.name}</strong><br><small>${preset.description}</small>`;
-                    div.addEventListener('click', () => applyPreset(preset.name));
+                    div.innerHTML = `<strong>${escapeHtml(preset.name)}</strong><br><small>${escapeHtml(preset.description || '')}</small>`;
+                    div.addEventListener('click', async () => {
+                        await api('/preset/apply', { method: 'POST', headers, body: JSON.stringify({ preset: preset.name, apiKey: API_KEY }) }).catch(() => {});
+                        addMessage('ai', `Applied the ${preset.name} preset.`);
+                    });
                     grid.appendChild(div);
                 });
-            } catch (e) {
-                console.log('Presets not loaded');
-            }
+            } catch (e) { /* presets stay empty offline */ }
         }
 
-        // Apply preset
-        async function applyPreset(preset) {
+        async function loadWiFiStatus() {
             try {
-                const res = await fetch(`${BASE_URL}/preset/apply`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ preset, apiKey: API_KEY })
-                });
-
-                const data = await res.json();
-                addMessage('system', `✅ Applied ${preset} preset successfully!`);
-            } catch (e) {
-                addMessage('system', `❌ Failed to apply preset`);
-            }
+                const data = await api('/wifi/status');
+                const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+                set('wifiConnected', data.connected ? 'Connected' : 'Not connected');
+                set('wifiSSID', data.ssid || '-');
+            } catch (e) { /* unknown offline */ }
         }
 
-        // Chat with AI
-        async function sendChat() {
-            const input = document.getElementById('userInput');
-            const message = input.value.trim();
-            if (!message) return;
-
-            addMessage('user', message);
-            input.value = '';
-
-            try {
-                const res = await fetch(`${BASE_URL}/chat`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ message, apiKey: API_KEY })
-                });
-
-                const data = await res.json();
-                const response = data.response?.text || data.response || 'No response';
-                addMessage('ai', response);
-            } catch (e) {
-                addMessage('ai', 'Sorry, I could not connect to the AI. Please check if the server is running.');
-            }
-        }
-
-        // Add message to chat
         function addMessage(sender, text) {
             const container = document.getElementById('messageContainer');
+            if (!container) return;
             const msg = document.createElement('div');
             msg.className = `message ${sender}`;
             msg.textContent = text;
@@ -438,81 +370,75 @@
             container.scrollTop = container.scrollHeight;
         }
 
-        // WiFi functions
-        async function scanWiFi() {
+        async function sendChat() {
+            const input = document.getElementById('userInput');
+            if (!input) return;
+            const message = input.value.trim();
+            if (!message) return;
+            addMessage('user', message);
+            input.value = '';
             try {
-                const res = await fetch(`${BASE_URL}/wifi/scan`);
-                const data = await res.json();
-                addMessage('system', `📶 Found ${data.networks?.length || 0} networks`);
+                const data = await api('/chat', { method: 'POST', headers, body: JSON.stringify({ message, apiKey: API_KEY }) });
+                addMessage('ai', data.response?.text || 'No response');
+                if (data.response?.type === 'restyle') await refresh();
             } catch (e) {
-                addMessage('system', '❌ Could not scan WiFi networks');
+                addMessage('ai', 'Sorry, I could not connect to the AI. Please check if the server is running.');
             }
         }
 
-        async function loadWiFiStatus() {
-            try {
-                const res = await fetch(`${BASE_URL}/wifi/status`);
-                if (res.ok) {
-                    const data = await res.json();
-                    document.getElementById('wifiConnected').textContent = data.connected ? 'Connected' : 'Not connected';
-                    document.getElementById('wifiSSID').textContent = data.ssid || '-';
-                }
-            } catch (e) {
-                document.getElementById('wifiConnected').textContent = 'Unknown';
-            }
+        async function refresh() {
+            await loadThemes();
+            await loadGames();
+            await loadLayout();
+            loadHardwareInfo();
+            loadPresets();
+            loadWiFiStatus();
+            tickClock();
+            wireStaticButtons();
         }
 
-        // Voice command handler
-        const voiceBtn = document.getElementById('voiceBtn');
-        let listening = false;
-        let recognition = null;
-
-        if ('webkitSpeechRecognition' in window) {
-            recognition = new webkitSpeechRecognition();
-            recognition.continuous = false;
-            recognition.interimResults = false;
-            recognition.lang = 'en-US';
-
-            recognition.onresult = async (event) => {
-                const transcript = event.results[0][0].transcript;
-                addMessage('user', transcript);
-
-                const res = await fetch(`${BASE_URL}/chat`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ message: transcript, apiKey: API_KEY })
+        function wireStaticButtons() {
+            const send = document.getElementById('sendBtn');
+            if (send && !send.dataset.wired) {
+                send.dataset.wired = '1';
+                send.addEventListener('click', sendChat);
+            }
+            const input = document.getElementById('userInput');
+            if (input && !input.dataset.wired) {
+                input.dataset.wired = '1';
+                input.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChat(); });
+            }
+            const scan = document.getElementById('scanWiFi');
+            if (scan && !scan.dataset.wired) {
+                scan.dataset.wired = '1';
+                scan.addEventListener('click', async () => {
+                    try {
+                        const data = await api('/wifi/scan');
+                        addMessage('ai', `Found ${data.networks?.length || 0} networks.`);
+                    } catch (e) {
+                        addMessage('ai', 'Could not scan WiFi networks.');
+                    }
                 });
-
-                const data = await res.json();
-                addMessage('ai', data.response?.text || 'I heard your request!');
-            };
+            }
         }
 
-        voiceBtn.addEventListener('click', () => {
-            if (!recognition) {
-                alert('Voice recognition not supported in this browser');
-                return;
-            }
-
-            listening = !listening;
-
-            if (listening) {
-                recognition.start();
-                voiceBtn.classList.add('listening');
-            } else {
-                recognition.stop();
-                voiceBtn.classList.remove('listening');
-            }
+        document.getElementById('resetBtn').addEventListener('click', async () => {
+            await api('/layout/reset', { method: 'POST', headers, body: JSON.stringify({ apiKey: API_KEY }) });
+            await refresh();
         });
 
-        // Event listeners
-        document.getElementById('sendBtn').addEventListener('click', sendChat);
-        document.getElementById('userInput').addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') sendChat();
+        document.getElementById('addWidgetBtn').addEventListener('click', async () => {
+            const select = document.getElementById('addWidgetSelect');
+            if (!select.value) return;
+            const widgets = [...layout.widgets, { id: select.value, size: widgetDefs[select.value]?.defaultSize || 'medium' }];
+            await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+            await refresh();
         });
-        document.getElementById('scanWiFi').addEventListener('click', scanWiFi);
+
+        document.addEventListener('DOMContentLoaded', () => {
+            refresh();
+            setInterval(tickClock, 1000);
+        });
     </script>
 </body>
 </html>
