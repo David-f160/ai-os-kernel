@@ -18,6 +18,8 @@ import KeyManager from '../security/key-manager.js';
 import { PrivacyAI, SECURITY_LEVEL } from '../security/privacy-ai.js';
 import { ThemeManager } from '../ui/themes.js';
 import { LayoutManager } from '../ui/layout.js';
+import { PanelManager } from '../ui/panels.js';
+import { PerformanceManager } from '../ui/performance.js';
 
 const app = express();
 const PORT = process.env.AI_OS_PORT || 3000;
@@ -32,6 +34,8 @@ let systemState = {
   privacyAI: null,
   themeManager: null,
   layoutManager: null,
+  panelManager: null,
+  performanceManager: null,
   games: []
 };
 
@@ -93,6 +97,16 @@ async function initialize() {
     const layout = systemState.layoutManager.getLayout();
     console.log(`   Theme: ${currentTheme.name} (${currentTheme.id})`);
     console.log(`   Layout: ${layout.widgets.length} widget(s) on screen`);
+
+    // 4.6 Custom panels + performance profile, restored from the user's
+    // saved panels (or none on a first boot).
+    console.log('\n🧩 Loading custom panels and performance profile...');
+    systemState.panelManager = new PanelManager();
+    systemState.performanceManager = new PerformanceManager();
+    const panels = systemState.panelManager.listPanels();
+    const profile = systemState.performanceManager.getProfile();
+    console.log(`   Panels: ${panels.length} custom panel(s)`);
+    console.log(`   Performance: lightweight ${profile.lightweight ? 'on' : 'off'}`);
 
     // 5. Initialize plugins (manager calls setup() before initialize())
     console.log('\n🔌 Initializing plugins...');
