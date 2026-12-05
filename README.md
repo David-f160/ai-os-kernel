@@ -300,6 +300,31 @@ Understood phrases include: "make it dark", "make it light", "make it minimal" /
 
 A note on console-style layouts: the built-in "Console" theme is a game-tiles-first layout inspired by the *idea* of a console menu. It ships no console maker's artwork, logos, fonts, or names — those are not ours to distribute. If you want it to feel like a specific console, make your own theme with your own images on your own machine.
 
+### 🧩 Custom panels — ask the AI to make you buttons
+
+Beyond themes and widgets, you can ask the AI to **make you a small panel** — a card on the side with buttons that flip real settings:
+
+```bash
+curl -X POST http://localhost:3000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "make me a panel with buttons for dark mode and games first", "apiKey": "your-api-key"}'
+```
+
+Understood requests include: "make me a panel with buttons for dark mode and games first", "make a small panel on the side for performance", "add buttons to switch themes". The panel appears on the dashboard as a card, its buttons work when clicked, and you can move, resize, or delete it like any other widget — deleting the card deletes the panel. Your panels are saved as JSON files under `configs/panels/` and restored on boot.
+
+**What a button can do — the allowlist, in plain words.** A panel is a definition (JSON), not code, and a button may only do one of these:
+
+- Apply a theme (dark / light / console)
+- Apply a layout preset (games-first, or minimal — only chat and clock)
+- Show or hide a named widget
+- Switch the AI mode (local / hybrid / cloud)
+- Turn lightweight mode on or off — animations off, widgets refresh slower, smallest local model preferred (the "don't lag my PC" switch, saved in `configs/performance.json`, also at `GET/POST /api/performance`)
+- Mute — honest stub: there is no audio backend yet, so the button says so instead of pretending
+- Re-scan for installed games
+- Reset the layout to default
+
+That is the whole list. A button cannot run a command, install anything, open a URL, change a password, or touch a key. If you ask for a button outside the list — say, "install Steam" — the AI says so plainly and makes the panel with only the allowed buttons (or none, with an explanation). Definitions are validated server-side too: `POST /api/panels` with an unknown action is a 400 and is never stored. `GET /api/panels`, `DELETE /api/panels/:id`, and `POST /api/panels/:id/action` (with a button id) work the same way. This is a general system, not a fixed panel — there is no hardcoded "optimization panel" shipped with the OS; performance-style buttons are just one example of what you can ask for.
+
 ### Set up a workspace
 ```bash
 # Coding setup
