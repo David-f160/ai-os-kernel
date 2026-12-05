@@ -39,7 +39,29 @@ export const PROVIDERS = {
       // account has bought $10 of lifetime credits, which is optional
       // and never required to use the OS). This is the default cloud
       // brain for the AI OS when an OpenRouter key is configured.
-      'nvidia/nemotron-3-ultra-550b-a55b:free': { maxTokens: 1000000, score: 150 }
+      'nvidia/nemotron-3-ultra-550b-a55b:free': { maxTokens: 1000000, score: 150 },
+      // Free fallback models in the cloud rotation, all verified
+      // against OpenRouter's own models API on 2026-12-05 ($0
+      // pricing, /chat/completions endpoint). Honest limit: OpenRouter's
+      // 50/day free cap is per account, shared across ALL :free models,
+      // so these route around a saturated model but do not raise the
+      // shared daily cap — that is what Groq (a separate provider) is for.
+      'nvidia/nemotron-3.5-super-vl:free': { maxTokens: 1000000, score: 140 },
+      'google/gemma-4-31b-it:free': { maxTokens: 262144, score: 130 },
+      'recursive/flint-v1.1:free': { maxTokens: 262144, score: 120 }
+    }
+  },
+  groq: {
+    name: 'Groq',
+    baseURL: 'https://api.groq.com/openai/v1',
+    models: {
+      // OpenAI gpt-oss-120b on Groq — free with no card, OpenAI-compatible.
+      // Groq's own rate-limits docs (checked 2026-12-05): 30 requests/min,
+      // 1,000 requests/day, 8,000 tokens/min, 200,000 tokens/day (the token
+      // cap is the binding one in practice). Groq's quota is per Groq
+      // organization, entirely separate from OpenRouter's 50/day, so it is
+      // the rotation step that actually adds daily capacity.
+      'openai/gpt-oss-120b': { maxTokens: 131072, score: 145 }
     }
   },
   anthropic: {
