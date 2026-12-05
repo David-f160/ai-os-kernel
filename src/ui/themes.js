@@ -1,0 +1,219 @@
+/**
+ * Themes — the look of the AI OS dashboard, as plain data.
+ *
+ * A theme is a small JSON-shaped object: colors, font, spacing, tile
+ * shape, background. It carries NO artwork, NO logos, NO fonts files —
+ * just settings — so a theme is a single shareable file and switching
+ * one never needs a restart.
+ *
+ * Built-in themes are original designs made for this project. The
+ * "console" theme is a game-tiles-first layout inspired by the IDEA of
+ * a console menu (big tiles in a row, one game in focus); it does not
+ * copy any console maker's artwork, logos, fonts, or names, and no
+ * theme here is named after any console or company.
+ */
+
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+export const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+// A widget's tile shape on the front screen.
+const TILE_SHAPES = ['rounded', 'square', 'pill'];
+
+function isHexColor(value) {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+export function validateTheme(theme) {
+  const errors = [];
+  if (!theme || typeof theme !== 'object' || Array.isArray(theme)) {
+    return ['theme must be an object'];
+  }
+  if (typeof theme.id !== 'string' || !THEME_ID_RE.test(theme.id)) {
+    errors.push('id must be a lowercase slug (letters, digits, hyphens)');
+  }
+  if (typeof theme.name !== 'string' || !theme.name.trim() || theme.name.length > 60) {
+    errors.push('name must be a non-empty string (max 60 chars)');
+  }
+  if (typeof theme.description !== 'string' || theme.description.length > 200) {
+    errors.push('description must be a string (max 200 chars)');
+  }
+  if (!theme.colors || typeof theme.colors !== 'object') {
+    errors.push('colors is required');
+  } else {
+    for (const key of ['background', 'surface', 'text', 'muted', 'accent']) {
+      if (!isHexColor(theme.colors[key])) {
+        errors.push(`colors.${key} must be a #rrggbb hex color`);
+      }
+    }
+  }
+  if (typeof theme.font !== 'string' || !theme.font.trim() || theme.font.length > 80) {
+    errors.push('font must be a non-empty font-family string');
+  }
+  if (typeof theme.spacing !== 'number' || theme.spacing < 0 || theme.spacing > 48) {
+    errors.push('spacing must be a number between 0 and 48 (px)');
+  }
+  if (!TILE_SHAPES.includes(theme.tileShape)) {
+    errors.push(`tileShape must be one of: ${TILE_SHAPES.join(', ')}`);
+  }
+  if (theme.layout && !['grid', 'rows'].includes(theme.layout)) {
+    errors.push("layout must be 'grid' or 'rows'");
+  }
+  if (theme.backgroundImage !== undefined && typeof theme.backgroundImage !== 'string') {
+    errors.push('backgroundImage must be a string (a URL or file path on your own machine)');
+  }
+  return errors;
+}
+
+/**
+ * Built-in themes — original designs, no third-party artwork.
+ * `layout: 'rows'` puts the games row first, full-width; 'grid' is the
+ * default card grid.
+ */
+export const BUILTIN_THEMES = [
+  {
+    id: 'minimal-dark',
+    name: 'Minimal Dark',
+    description: 'Quiet dark dashboard, small tiles, nothing shouting.',
+    colors: { background: '#0f172a', surface: '#1e293b', text: '#f1f5f9', muted: '#94a3b8', accent: '#3b82f6' },
+    font: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+    spacing: 16,
+    tileShape: 'rounded',
+    layout: 'grid'
+  },
+  {
+    id: 'light',
+    name: 'Light',
+    description: 'Bright and airy, for a daytime desk.',
+    colors: { background: '#f1f5f9', surface: '#ffffff', text: '#0f172a', muted: '#64748b', accent: '#0284c7' },
+    font: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+    spacing: 16,
+    tileShape: 'rounded',
+    layout: 'grid'
+  },
+  {
+    id: 'console',
+    name: 'Console',
+    description: 'Game-tiles-first: a wide row of big launch tiles up front, everything else below. Inspired by the idea of a console menu — original art only.',
+    colors: { background: '#101014', surface: '#1c1c22', text: '#f4f4f5', muted: '#a1a1aa', accent: '#22c55e' },
+    font: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+    spacing: 20,
+    tileShape: 'square',
+    layout: 'rows'
+  }
+];
+
+export const DEFAULT_THEME_ID = 'minimal-dark';
+
+/** Turn a theme into CSS custom properties the dashboard reads. */
+export function themeToCssVars(theme) {
+  const c = theme.colors;
+  return {
+    '--theme-bg': c.background,
+    '--theme-surface': c.surface,
+    '--theme-text': c.text,
+    '--theme-muted': c.muted,
+    '--theme-accent': c.accent,
+    '--theme-font': theme.font,
+    '--theme-gap': `${theme.spacing}px`,
+    '--theme-radius': theme.tileShape === 'square' ? '4px' : theme.tileShape === 'pill' ? '999px' : '16px'
+  };
+}
+
+export function themeToCssText(theme) {
+  return Object.entries(themeToCssVars(theme))
+    .map(([key, value]) => `${key}: ${value};`)
+    .join('\n  ');
+}
+
+/**
+ * ThemeManager — built-ins plus user themes stored as JSON files under
+ * <baseDir>/themes/. A user theme file is one JSON object; export is the
+ * same JSON, so sharing a theme is sending one file.
+ */
+export class ThemeManager {
+  constructor(options = {}) {
+    this.baseDir = options.baseDir || join(process.cwd(), 'configs');
+    this.themesDir = join(this.baseDir, 'themes');
+    this.currentId = options.defaultThemeId || DEFAULT_THEME_ID;
+    this._userThemes = new Map();
+  }
+
+  loadUserThemes() {
+    this._userThemes.clear();
+    if (!existsSync(this.themesDir)) return;
+    for (const file of readdirSync(this.themesDir)) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const theme = JSON.parse(readFileSync(join(this.themesDir, file), 'utf8'));
+        const errors = validateTheme(theme);
+        if (errors.length > 0) {
+          console.warn(`[Themes] Ignoring invalid theme file ${file}: ${errors.join('; ')}`);
+          continue;
+        }
+        this._userThemes.set(theme.id, theme);
+      } catch (error) {
+        console.warn(`[Themes] Could not read theme file ${file}: ${error.message}`);
+      }
+    }
+  }
+
+  listThemes() {
+    this.loadUserThemes();
+    const all = [...BUILTIN_THEMES];
+    for (const theme of this._userThemes.values()) {
+      if (!all.some((t) => t.id === theme.id)) all.push(theme);
+    }
+    return all.map((t) => ({
+      id: t.id,
+      name: t.name,
+      description: t.description,
+      builtin: BUILTIN_THEMES.some((b) => b.id === t.id),
+      current: t.id === this.currentId
+    }));
+  }
+
+  getTheme(id) {
+    this.loadUserThemes();
+    return BUILTIN_THEMES.find((t) => t.id === id) || this._userThemes.get(id) || null;
+  }
+
+  getCurrentTheme() {
+    return this.getTheme(this.currentId) || BUILTIN_THEMES[0];
+  }
+
+  applyTheme(id) {
+    const theme = this.getTheme(id);
+    if (!theme) throw new Error(`Unknown theme: ${id}`);
+    this.currentId = theme.id;
+    return theme;
+  }
+
+  /** Save a validated user theme as <id>.json under configs/themes/. */
+  importTheme(theme) {
+    const errors = validateTheme(theme);
+    if (errors.length > 0) {
+      const error = new Error(`Invalid theme: ${errors.join('; ')}`);
+      error.details = errors;
+      throw error;
+    }
+    if (BUILTIN_THEMES.some((b) => b.id === theme.id)) {
+      throw new Error(`Theme id '${theme.id}' is a built-in theme and cannot be overwritten`);
+    }
+    mkdirSync(this.themesDir, { recursive: true });
+    const path = join(this.themesDir, `${theme.id}.json`);
+    writeFileSync(path, JSON.stringify(theme, null, 2) + '\n', { mode: 0o600 });
+    this._userThemes.set(theme.id, theme);
+    return theme;
+  }
+
+  /** Export a theme as a plain object (JSON) — the shareable file. */
+  exportTheme(id) {
+    const theme = this.getTheme(id);
+    if (!theme) throw new Error(`Unknown theme: ${id}`);
+    return { ...theme, colors: { ...theme.colors } };
+  }
+}
+
+export default ThemeManager;
