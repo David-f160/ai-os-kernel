@@ -53,7 +53,15 @@ export function validateLayout(layout) {
       errors.push(`widgets[${index}] must be an object`);
       continue;
     }
-    if (!WIDGETS[widget.id]) errors.push(`widgets[${index}].id '${widget.id}' is not a known widget`);
+    // Panels render as widgets too: 'panel-<panel-id>' entries are
+    // custom panels made by the AI, not built-in widgets.
+    if (typeof widget.id === 'string' && widget.id.startsWith('panel-')) {
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(widget.id.slice('panel-'.length))) {
+        errors.push(`widgets[${index}].id '${widget.id}' is not a valid panel id`);
+      }
+    } else if (!WIDGETS[widget.id]) {
+      errors.push(`widgets[${index}].id '${widget.id}' is not a known widget`);
+    }
     if (seen.has(widget.id)) errors.push(`widgets[${index}].id '${widget.id}' appears twice`);
     seen.add(widget.id);
     if (!WIDGET_SIZES.includes(widget.size)) {
@@ -132,6 +140,15 @@ export class LayoutManager {
     const widgetSize = size || WIDGETS[id].defaultSize;
     if (!WIDGET_SIZES.includes(widgetSize)) throw new Error(`Invalid size: ${widgetSize}`);
     return this.save({ ...layout, widgets: [...layout.widgets, { id, size: widgetSize }] });
+  }
+
+  /** Add a custom panel (made by the AI) to the layout as a widget. */
+  addPanelWidget(panelId, size) {
+    const layout = this.getLayout();
+    const id = `panel-${panelId}`;
+    if (layout.widgets.some((w) => w.id === id)) return layout;
+    if (!WIDGET_SIZES.includes(size || 'medium')) throw new Error(`Invalid size: ${size}`);
+    return this.save({ ...layout, widgets: [...layout.widgets, { id, size: size || 'medium' }] });
   }
 
   removeWidget(id) {
