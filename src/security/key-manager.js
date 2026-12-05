@@ -29,6 +29,19 @@ export const PROVIDERS = {
       'gpt-3.5-turbo': { maxTokens: 4000, score: 100 }
     }
   },
+  openrouter: {
+    name: 'OpenRouter',
+    baseURL: 'https://openrouter.ai/api/v1',
+    models: {
+      // NVIDIA Nemotron 3 Ultra — 550B total / 55B active, 1M-token
+      // context. Free on OpenRouter (:free) with no subscription and
+      // no card: 20 requests/minute, 50/day (1,000/day once the
+      // account has bought $10 of lifetime credits, which is optional
+      // and never required to use the OS). This is the default cloud
+      // brain for the AI OS when an OpenRouter key is configured.
+      'nvidia/nemotron-3-ultra-550b-a55b:free': { maxTokens: 1000000, score: 150 }
+    }
+  },
   anthropic: {
     name: 'Anthropic',
     baseURL: 'https://api.anthropic.com/v1',
