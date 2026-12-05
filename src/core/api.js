@@ -9,12 +9,33 @@
  */
 
 import express from 'express';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import { personalize, PRESETS } from '../personalization/personalizer.js';
 import { hardwareInfo } from '../hardware/detector.js';
 import { PROVIDERS } from '../security/key-manager.js';
+import { ThemeManager, themeToCssVars } from '../ui/themes.js';
+import { LayoutManager, WIDGETS } from '../ui/layout.js';
+import { parseRestyle, applyRestyle } from '../ui/restyle.js';
+import { scanGames, launchGame } from '../games/games.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export function initAPI(app, systemState) {
   app.use(express.json());
+
+  // Customization managers — the kernel creates them; if this API is
+  // started standalone, fall back to fresh instances so the endpoints
+  // still work instead of crashing.
+  const themeManager = systemState.themeManager || (systemState.themeManager = new ThemeManager());
+  const layoutManager = systemState.layoutManager || (systemState.layoutManager = new LayoutManager());
+
+  // Serve the widget dashboard from the kernel itself, so the look
+  // you pick is the look you get at http://localhost:3000/.
+  app.use(express.static(join(__dirname, '..', 'ui')));
+  app.get('/', (req, res) => {
+    res.sendFile(join(__dirname, '..', 'ui', 'dashboard.html'));
+  });
 
   // Hardware info endpoint
   app.get('/api/hardware', (req, res) => {
@@ -149,6 +170,31 @@ export function initAPI(app, systemState) {
     const aiModel = systemState.ai;
 
     try {
+      // Restyle requests ("make it dark", "put my games on the front
+      // screen") are answered locally by a small intent parser — they
+      // never go to the cloud and never need a model. This runs before
+      // the personalization / hybrid paths so a restyle is applied
+      // immediately and the reply can say what changed.
+      const restyle = parseRestyle(message);
+      if (restyle) {
+        const result = applyRestyle(restyle, { themeManager, layoutManager });
+        const text = result.applied
+          ? result.summary
+          : `I could not do that: ${result.reason}`;
+        return res.json({
+          response: {
+            text,
+            type: 'restyle',
+            applied: result.applied,
+            themeId: themeManager.getCurrentTheme().id,
+            layout: layoutManager.getLayout(),
+            backend: 'local',
+            mode: aiModel?.getInfo?.().mode || 'hybrid',
+            scrubbed: false
+          }
+        });
+      }
+
       // Check if message is about personalization
       const personalizationKeywords = ['make my computer', 'set up', 'customize', 'configure',
                                      'organize', 'arrange', 'prepare', 'optimize', 'personalize'];
@@ -255,6 +301,94 @@ export function initAPI(app, systemState) {
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
+  });
+
+  // ---- Customization: themes, layout, games ----
+  // Reads are open (like /api/presets); anything that changes the look
+  // or launches a game requires auth once a key exists.
+
+  // List themes, with the current one in full (including its CSS vars,
+  // so the dashboard can apply it without a second call).
+  app.get('/api/themes', (req, res) => {
+    const current = themeManager.getCurrentTheme();
+    res.json({
+      themes: themeManager.listThemes(),
+      current: { ...current, cssVars: themeToCssVars(current) }
+    });
+  });
+
+  // Export one theme as JSON — the shareable file.
+  app.get('/api/themes/:id/export', (req, res) => {
+    try {
+      const theme = themeManager.exportTheme(req.params.id);
+      res.json(theme);
+    } catch (error) {
+      res.status(404).json({ error: error.message });
+    }
+  });
+
+  // Import a theme from a JSON object (the exported file's contents).
+  app.post('/api/themes/import', validateApiKey, (req, res) => {
+    const theme = req.body?.theme || req.body;
+    try {
+      const imported = themeManager.importTheme(theme);
+      res.json({ message: `Theme '${imported.name}' imported`, theme: { id: imported.id, name: imported.name } });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Apply a theme by id — live, no restart.
+  app.post('/api/themes/apply', validateApiKey, (req, res) => {
+    const { themeId } = req.body || {};
+    if (typeof themeId !== 'string' || !themeId) {
+      return res.status(400).json({ error: 'themeId is required' });
+    }
+    try {
+      const theme = themeManager.applyTheme(themeId);
+      res.json({ message: `Applied theme '${theme.name}'`, theme: { id: theme.id, name: theme.name }, cssVars: themeToCssVars(theme) });
+    } catch (error) {
+      res.status(404).json({ error: error.message });
+    }
+  });
+
+  // Current layout (ordered widgets + sizes).
+  app.get('/api/layout', (req, res) => {
+    res.json({ layout: layoutManager.getLayout(), widgets: WIDGETS });
+  });
+
+  // Save a whole layout (validated: known widgets, no duplicates).
+  app.post('/api/layout', validateApiKey, (req, res) => {
+    const layout = req.body?.layout || req.body;
+    try {
+      const saved = layoutManager.save(layout);
+      res.json({ message: 'Layout saved', layout: saved });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Reset the dashboard to the shipped default look and layout.
+  app.post('/api/layout/reset', validateApiKey, (req, res) => {
+    themeManager.applyTheme('minimal-dark');
+    const layout = layoutManager.reset();
+    res.json({ message: 'Layout reset to default', layout });
+  });
+
+  // Games actually installed on this machine (Steam + .desktop files).
+  app.get('/api/games', (req, res) => {
+    const result = scanGames();
+    systemState.games = result.games;
+    res.json(result);
+  });
+
+  // Launch a game by id — only ids from the last scan are accepted,
+  // never a raw path from the caller.
+  app.post('/api/games/launch', validateApiKey, (req, res) => {
+    const { id } = req.body || {};
+    const result = launchGame(systemState.games || [], id);
+    if (!result.success) return res.status(400).json({ error: result.error });
+    res.json(result);
   });
 
   // Health check
