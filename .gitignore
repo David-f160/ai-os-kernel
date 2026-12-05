@@ -12,6 +12,10 @@ output/ai-os-kernel.root-password.txt
 test-keys.enc
 configs/keys.enc
 configs/.master.key
+# The user's own saved layout + imported themes (may hold personal
+# paths); the shipped built-in themes live in code, not here.
+configs/layout.json
+configs/themes/
 
 downloads/
 build/rootfs/
