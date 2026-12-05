@@ -84,7 +84,8 @@ export function initAPI(app, systemState) {
       ollamaReachable: info?.ollamaReachable ?? false,
       cloudConfigured: info?.cloudConfigured ?? false,
       cloudProvider: info?.cloudProvider || null,
-      cloudModel: info?.cloudModel || null
+      cloudModel: info?.cloudModel || null,
+      cloudProviders: info?.cloudProviders || []
     });
   });
 
@@ -295,6 +296,11 @@ export function initAPI(app, systemState) {
             type: 'chat',
             backend: meta.backend || aiModel.getInfo?.().backend || 'mock',
             mode: meta.mode || aiModel.getInfo?.().mode || 'hybrid',
+            // Which cloud provider/model actually answered (null when
+            // local/mock) — so a fallback answer is never mistaken
+            // for the primary cloud brain.
+            provider: meta.provider || null,
+            model: meta.model || null,
             scrubbed: meta.scrubbed ?? false,
             // Routing reason, e.g. 'cloud-rate-limited' when the cloud
             // hit its free-tier limit and the answer came from local.
