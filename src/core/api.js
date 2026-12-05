@@ -295,7 +295,10 @@ export function initAPI(app, systemState) {
             type: 'chat',
             backend: meta.backend || aiModel.getInfo?.().backend || 'mock',
             mode: meta.mode || aiModel.getInfo?.().mode || 'hybrid',
-            scrubbed: meta.scrubbed ?? false
+            scrubbed: meta.scrubbed ?? false,
+            // Routing reason, e.g. 'cloud-rate-limited' when the cloud
+            // hit its free-tier limit and the answer came from local.
+            reason: meta.reason || null
           };
         } else {
           response = { text: 'AI model not available', type: 'error' };
