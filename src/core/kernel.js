@@ -16,6 +16,8 @@ import { initAPI } from './api.js';
 import { pluginManager } from '../plugins/index.js';
 import KeyManager from '../security/key-manager.js';
 import { PrivacyAI, SECURITY_LEVEL } from '../security/privacy-ai.js';
+import { ThemeManager } from '../ui/themes.js';
+import { LayoutManager } from '../ui/layout.js';
 
 const app = express();
 const PORT = process.env.AI_OS_PORT || 3000;
@@ -27,7 +29,10 @@ let systemState = {
   hardware: null,
   apiKey: null,
   keyManager: null,
-  privacyAI: null
+  privacyAI: null,
+  themeManager: null,
+  layoutManager: null,
+  games: []
 };
 
 async function initialize() {
@@ -78,6 +83,16 @@ async function initialize() {
     // 4. Initialize networking
     console.log('\n📶 Initializing network...');
     systemState.network = await initNetwork();
+
+    // 4.5 Customization — themes + layout, restored from the user's
+    // saved choices (or the shipped defaults on a first boot).
+    console.log('\n🎨 Loading themes and layout...');
+    systemState.themeManager = new ThemeManager();
+    systemState.layoutManager = new LayoutManager();
+    const currentTheme = systemState.themeManager.getCurrentTheme();
+    const layout = systemState.layoutManager.getLayout();
+    console.log(`   Theme: ${currentTheme.name} (${currentTheme.id})`);
+    console.log(`   Layout: ${layout.widgets.length} widget(s) on screen`);
 
     // 5. Initialize plugins (manager calls setup() before initialize())
     console.log('\n🔌 Initializing plugins...');
