@@ -78,6 +78,15 @@ export class HybridAIEngine {
     return this.model;
   }
 
+  /** Switch the AI mode at runtime (local / hybrid / cloud). */
+  setMode(mode) {
+    if (!MODES.includes(String(mode || '').toLowerCase().trim())) {
+      throw new Error(`Unknown AI mode: ${mode} (use local, hybrid, or cloud)`);
+    }
+    this.mode = normalizeMode(mode);
+    return this.mode;
+  }
+
   /** Re-read cloud availability from the KeyManager (names/boolean only). */
   async refreshCloudConfig() {
     this.cloudConfigured = false;
