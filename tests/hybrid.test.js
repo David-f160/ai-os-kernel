@@ -220,8 +220,10 @@ describe('PrivacyAI.scrubPrompt', () => {
 });
 
 describe('Cloud provider compatibility', () => {
-  test('only OpenAI is cloud-compatible', () => {
+  test('OpenAI, OpenRouter and Groq are cloud-compatible', () => {
     assert.strictEqual(isCloudCompatibleProvider('openai'), true);
+    assert.strictEqual(isCloudCompatibleProvider('openrouter'), true);
+    assert.strictEqual(isCloudCompatibleProvider('groq'), true);
     assert.strictEqual(isCloudCompatibleProvider('anthropic'), false);
     assert.strictEqual(isCloudCompatibleProvider('google'), false);
     assert.strictEqual(isCloudCompatibleProvider('bedrock'), false);
