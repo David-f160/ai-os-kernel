@@ -262,6 +262,44 @@ npm run hw-info
 
 You can tell the AI to completely customize your computer environment!
 
+### 🎨 The dashboard is yours — themes, widgets, and restyle requests
+
+There is no fixed look. Everything on the dashboard is a **widget** — games, clock, AI chat, music, system stats, apps, WiFi — and you can add, move, resize, or remove any of them, right on the page or through the API. Your layout is saved to `configs/layout.json` and restored on boot.
+
+**Themes** are plain settings files (colors, font, spacing, tile shape) — no artwork, no logos — so a theme is a single shareable JSON file:
+
+```bash
+# List themes (built-ins: minimal-dark, light, console)
+curl http://localhost:3000/api/themes
+
+# Apply one live — no restart
+curl -X POST http://localhost:3000/api/themes/apply \
+  -H "Content-Type: application/json" \
+  -d '{"themeId": "console", "apiKey": "your-api-key"}'
+
+# Export a theme to share it, import one someone sent you
+curl http://localhost:3000/api/themes/light/export
+curl -X POST http://localhost:3000/api/themes/import \
+  -H "Content-Type: application/json" \
+  -d '{"theme": { ... }, "apiKey": "your-api-key"}'
+```
+
+Make your own theme by copying an exported JSON file, changing the colors, and importing it — user themes live in `configs/themes/` and are never committed. `POST /api/layout/reset` restores the shipped default look and layout.
+
+**Ask the AI to restyle it** — just say it in chat (works offline, no cloud call, the parser runs locally):
+
+```bash
+curl -X POST http://localhost:3000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "make it dark", "apiKey": "your-api-key"}'
+```
+
+Understood phrases include: "make it dark", "make it light", "make it minimal" / "no clutter", "put my games on the front screen", "hide/show the games", "make it look like a console", and "reset the layout". The reply says what changed. Anything else is treated as a normal chat message.
+
+**Games on the front screen:** the games widget scans for games actually installed on the machine — Steam libraries (`steamapps/common`) and Linux `.desktop` files in the Game category — and turns each one into a launchable tile (`GET /api/games`, `POST /api/games/launch`). If nothing is found it says so honestly instead of showing fake games. Launching only ever runs a path found by the scan itself, never a path from a request, and always without a shell. On Windows, games come from Steam only (Start Menu shortcuts are not parsed).
+
+A note on console-style layouts: the built-in "Console" theme is a game-tiles-first layout inspired by the *idea* of a console menu. It ships no console maker's artwork, logos, fonts, or names — those are not ours to distribute. If you want it to feel like a specific console, make your own theme with your own images on your own machine.
+
 ### Set up a workspace
 ```bash
 # Coding setup
@@ -377,6 +415,7 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 - [x] Hybrid cloud + local engine (cloud first when safe, sensitive prompts stay local)
 - [ ] Mobile app companion
 - [x] Plugin system (basic plugin manager + example plugin; plugins are set up then initialized at boot — no plugin discovery/loading from disk yet)
+- [x] Fully customizable dashboard (widget layout you can move/resize/remove, shareable theme files, games row from installed games, AI restyle requests in plain words)
 - [ ] Cross-platform support (Windows, macOS, Linux)
 
 ## Project Structure
