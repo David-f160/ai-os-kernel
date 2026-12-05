@@ -153,13 +153,53 @@ curl -X POST http://localhost:3000/api/keys \
 ```
 
 Only OpenAI-compatible providers can be used for cloud chat
-(currently `openai` — Anthropic, Google and Bedrock use different
-request formats, so their keys are never picked for cloud chat).
+(currently `openai` and `openrouter` — Anthropic, Google and Bedrock
+use different request formats, so their keys are never picked for
+cloud chat).
 The key is stored encrypted (AES-256-GCM, see Security setup) and is
 only ever sent as a Bearer header to that provider. A key added while
 the kernel is running takes effect on the next chat — no restart
 needed. The model used is the provider's best model
 (`gpt-4.1` for OpenAI) unless you set `AI_OS_CLOUD_MODEL`.
+
+### Nemotron — the free cloud brain (no subscription)
+
+The default cloud brain is **NVIDIA Nemotron 3 Ultra** — 550B total
+/ 55B active parameters, 1M-token context, open weights — reached
+through OpenRouter. It is **free, with no subscription and no card**:
+
+- Make a free account at https://openrouter.ai, create a free API
+  key, and add it to the kernel — no payment details are asked for.
+- Free limits are **20 requests/minute and 50/day**. Once the
+  account has bought $10 of lifetime credits in total (optional,
+  never required), the limit rises to 1,000/day.
+- The OS works fully without it. No key configured means hybrid mode
+  just uses local Ollama (or the labelled mock if Ollama is down) —
+  cloud is always optional, and there is no subscription anywhere in
+  the OS.
+
+```bash
+# Add your free OpenRouter key while the kernel is running
+curl -X POST http://localhost:3000/api/keys \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "openrouter", "key": "<your-free-openrouter-key>", "apiUrl": "https://openrouter.ai/api/v1", "priority": 5}'
+```
+
+Check it took effect with `curl http://localhost:3000/api/ai/status` —
+`"cloudConfigured": true`, `"cloudProvider": "openrouter"`,
+`"cloudModel": "nvidia/nemotron-3-ultra-550b-a55b:free"`. The model
+can be changed with `AI_OS_CLOUD_MODEL` or the stored key's model.
+If the free limit is hit, OpenRouter answers 429 and the engine falls
+back to local Ollama and says so (`reason: "cloud-rate-limited"` in
+the chat response) — it never retries the cloud in a loop, and it
+never pretends a local answer came from the cloud.
+
+Honest privacy note: free-tier models on OpenRouter have **weaker
+privacy terms** than paid ones, so the privacy rule matters even
+more here — secrets never leave your PC, PII is redacted before
+anything is sent, and the provider still sees the scrubbed prompt it
+answers. If that bothers you, use `AI_OS_MODE=local` and keep
+everything on your own machine.
 
 ### The privacy rule, in plain words
 
