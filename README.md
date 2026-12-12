@@ -5,7 +5,7 @@ An AI-powered operating system that boots an AI assistant with adaptive model lo
 ## Features
 
 - 🤖 **Adaptive AI Loading** - Automatically selects the right AI model based on your PC's specs
-- 📶 **WiFi Management** - Scan and connect to WiFi networks via API
+- 📶 **WiFi Widget** - Status/scan endpoints exist but are mock data for now; real WiFi control is not implemented yet
 - 🔑 **API Key Control** - Secure access control via API keys
 - 🖥️ **Hardware Detection** - Detects CPU, RAM, GPU, and more
 - 🌐 **Local API Server** - RESTful API for controlling the AI OS
@@ -472,8 +472,9 @@ All endpoints are available at `http://localhost:3000/api/`
 | GET | /api/hardware | Get hardware info |
 | GET | /api/ai/status | Get AI model status |
 | GET | /api/presets | Get available customization presets |
-| GET | /api/wifi/scan | Scan for WiFi networks |
-| POST | /api/wifi/connect | Connect to WiFi |
+| GET | /api/wifi/status | WiFi status (mock backend, honest `connected: false`) |
+| GET | /api/wifi/scan | Scan for WiFi networks (mock data, labelled) |
+| POST | /api/wifi/connect | Not implemented yet — returns 501, never fakes success |
 | POST | /api/chat | Send message to AI (supports customization requests) |
 | POST | /api/key | Set API key (backward compatible) |
 | POST | /api/keys | Add new API key (multi-key mode) |

@@ -539,7 +539,7 @@ Write-Host "Writing image to $($disk.DevicePath)..."
 $progress = Write-Progress -Activity "Writing USB" -Status "Starting..." -PercentComplete 0
 dd if=$Image of=$disk.DevicePath bs=4M status=progress
 
-Write-Host "`n✅ Done! USB is ready to boot." -ForegroundColor Green
+Write-Host "\`n✅ Done! USB is ready to boot." -ForegroundColor Green
 Write-Host "Insert into target PC, boot from USB (F12/F2/Del for boot menu)."
 `;
   writeFileSync(join(PROJECT_ROOT, 'scripts', 'write-usb.ps1'), psScript);
@@ -551,7 +551,7 @@ Write-Host "Insert into target PC, boot from USB (F12/F2/Del for boot menu)."
 
 set -e
 
-IMAGE="${2:-ai-os-kernel.img}"
+IMAGE="\${2:-ai-os-kernel.img}"
 DEVICE="$1"
 
 if [ -z "$DEVICE" ]; then
@@ -579,7 +579,7 @@ if [ "$confirm" != "YES" ]; then
 fi
 
 # Unmount any mounted partitions
-for part in ${DEVICE}*; do
+for part in \${DEVICE}*; do
     umount "$part" 2>/dev/null || true
 done
 

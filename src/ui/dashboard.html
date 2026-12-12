@@ -136,8 +136,13 @@
     </div>
 
     <script>
-        const API_KEY = 'demo-api-key';
-        const BASE_URL = 'http://localhost:3000/api';
+        // No hard-coded key: on a fresh install no key is configured
+        // and requests pass through bootstrap. Once you set a key,
+        // store it via localStorage.setItem('ai_os_api_key', '...').
+        const API_KEY = localStorage.getItem('ai_os_api_key') || '';
+        // Relative base so the dashboard works on whatever host/port
+        // served it (AI_OS_PORT), not only localhost:3000.
+        const BASE_URL = '/api';
         let layout = null;
         let widgetDefs = {};
         let games = [];

@@ -89,30 +89,44 @@ export function initAPI(app, systemState) {
     });
   });
 
-  // WiFi scan endpoint
+  // WiFi status — the dashboard widget polls this. Real WiFi control
+  // is not implemented yet, so say so honestly instead of faking a
+  // connection (backend: 'mock', connected: false).
+  app.get('/api/wifi/status', (req, res) => {
+    res.json({
+      connected: false,
+      ssid: null,
+      backend: 'mock',
+      note: 'Real WiFi control is not implemented yet'
+    });
+  });
+
+  // WiFi scan endpoint — mock data, labelled as such.
   app.get('/api/wifi/scan', async (req, res) => {
     try {
       const networks = await scanWiFiNetworks();
-      res.json({ networks });
+      res.json({ networks, backend: 'mock' });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
   });
 
-  // WiFi connect endpoint
-  app.post('/api/wifi/connect', async (req, res) => {
-    const { ssid, password } = req.body;
+  // WiFi connect endpoint. Authenticated like every other
+  // state-changing POST, and honest: connecting is not implemented,
+  // so it must never report a fake success.
+  app.post('/api/wifi/connect', validateApiKey, async (req, res) => {
+    const { ssid } = req.body;
 
     if (!ssid) {
       return res.status(400).json({ error: 'SSID is required' });
     }
 
-    try {
-      const result = await connectToWiFi(ssid, password);
-      res.json({ ...result, connected: true });
-    } catch (error) {
-      res.status(500).json({ error: error.message });
-    }
+    return res.status(501).json({
+      success: false,
+      connected: false,
+      backend: 'mock',
+      error: 'WiFi connect is not implemented yet — no connection was made'
+    });
   });
 
   // True when any credential exists at all (single key or multi-key).
@@ -140,6 +154,14 @@ export function initAPI(app, systemState) {
       if (await hasAnyKey()) {
         return res.status(401).json({ error: 'API key required' });
       }
+      return next();
+    }
+
+    // Fresh install, nothing configured yet: the API is in first-run
+    // bootstrap and open anyway, so an unmatched presented key (e.g.
+    // a stale/demo key in a client) must not lock the user out. Once
+    // any real key exists, the checks below apply in full.
+    if (!(await hasAnyKey())) {
       return next();
     }
 

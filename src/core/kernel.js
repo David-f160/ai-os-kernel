@@ -23,6 +23,10 @@ import { PerformanceManager } from '../ui/performance.js';
 
 const app = express();
 const PORT = process.env.AI_OS_PORT || 3000;
+// Loopback only by default: first-run bootstrap leaves key endpoints
+// open until a key is set, so the API must not be LAN-visible unless
+// the user explicitly opts in with AI_OS_HOST=0.0.0.0.
+const HOST = process.env.AI_OS_HOST || '127.0.0.1';
 
 // System state
 let systemState = {
@@ -119,8 +123,8 @@ async function initialize() {
     initAPI(app, systemState);
 
     // Start server
-    app.listen(PORT, () => {
-      console.log(`\n✅ AI OS Kernel running on port ${PORT}`);
+    app.listen(PORT, HOST, () => {
+      console.log(`\n✅ AI OS Kernel running on http://${HOST}:${PORT}`);
       console.log('🚀 Ready to accept API key connections');
     });
 
