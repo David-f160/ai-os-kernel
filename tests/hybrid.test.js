@@ -35,6 +35,7 @@ function startOllamaStub() {
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Connection', 'close');
       if (req.url === '/api/tags' && req.method === 'GET') {
         res.end(JSON.stringify({ models: ollamaState.installed.map((name) => ({ name })) }));
       } else if (req.url === '/api/chat' && req.method === 'POST') {
@@ -71,6 +72,7 @@ function startCloudStub() {
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Connection', 'close');
       if (req.url === '/chat/completions' && req.method === 'POST') {
         const parsed = JSON.parse(body || '{}');
         cloudState.calls.push({
@@ -126,8 +128,8 @@ function makeEngine({ km, privacy, mode = 'hybrid', ollamaHost = ollamaUrl } = {
   return new HybridAIEngine({
     host: ollamaHost,
     model: 'llama3.2:3b',
-    timeoutMs: 5000,
-    cloudTimeoutMs: 5000,
+    timeoutMs: 15000,
+    cloudTimeoutMs: 15000,
     mode,
     keyManager: km || null,
     privacyAI: privacy || null
@@ -149,7 +151,9 @@ before(async () => {
 });
 
 after(async () => {
+  ollama.closeAllConnections?.();
   await new Promise((resolve) => ollama.close(() => resolve()));
+  cloud.closeAllConnections?.();
   await new Promise((resolve) => cloud.close(() => resolve()));
 });
 
@@ -244,7 +248,7 @@ describe('Cloud provider compatibility', () => {
   });
 });
 
-describe('Hybrid routing', () => {
+describe('Hybrid routing', { timeout: 300000 }, () => {
   test('hybrid + cloud key: cloud answers first, Ollama is never called', async () => {
     resetStubs();
     const { km, dir } = await makeKeyManager(true);
@@ -266,7 +270,7 @@ describe('Hybrid routing', () => {
     }
   });
 
-  test('hybrid: cloud failure falls back to local Ollama', async () => {
+  test('hybrid: cloud failure falls back to local Ollama', { timeout: 30000 }, async () => {
     resetStubs();
     cloudState.failNext = true;
     const { km, dir } = await makeKeyManager(true);

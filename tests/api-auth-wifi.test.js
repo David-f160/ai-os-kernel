@@ -34,10 +34,15 @@ async function startServer(state) {
   return { server, base: `http://127.0.0.1:${server.address().port}` };
 }
 
+async function stopServer(server) {
+  server.closeAllConnections?.();
+  await new Promise((resolve) => server.close(resolve));
+}
+
 describe('API auth bootstrap + WiFi honesty', () => {
   let server, base;
   before(async () => { ({ server, base } = await startServer(makeState())); });
-  after(() => server.close());
+  after(async () => { await stopServer(server); });
 
   it('fresh install: chat with a stale/demo key is not locked out', async () => {
     const res = await fetch(`${base}/api/chat`, {
@@ -59,40 +64,67 @@ describe('API auth bootstrap + WiFi honesty', () => {
   });
 
   it('wifi connect never fakes success', async () => {
-    const res = await fetch(`${base}/api/wifi/connect`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ssid: 'TestNet', password: 'x' })
+    const app = express();
+    initAPI(app, makeState());
+    const localServer = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
-    assert.equal(res.status, 501);
-    const data = await res.json();
-    assert.equal(data.connected, false);
-    assert.equal(data.success, false);
+    try {
+      const res = await fetch(`http://127.0.0.1:${localServer.address().port}/api/wifi/connect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid: 'TestNet', password: 'x' }),
+        signal: AbortSignal.timeout(5000)
+      });
+      assert.equal(res.status, 501);
+      const data = await res.json();
+      assert.equal(data.connected, false);
+      assert.equal(data.success, false);
+    } finally {
+      localServer.closeAllConnections?.();
+      await new Promise((resolve) => localServer.close(resolve));
+    }
   });
 });
 
 describe('API auth once a key is configured', () => {
-  let server, base;
-  before(async () => {
-    ({ server, base } = await startServer(makeState({ apiKey: 'real-configured-key-123' })));
-  });
-  after(() => server.close());
-
   it('wrong key is rejected', async () => {
-    const res = await fetch(`${base}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'hello', apiKey: 'demo-api-key' })
+    const app = express();
+    initAPI(app, makeState({ apiKey: 'real-configured-key-123' }));
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
-    assert.equal(res.status, 401);
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'hello', apiKey: 'demo-api-key' }),
+        signal: AbortSignal.timeout(5000)
+      });
+      assert.equal(res.status, 401);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it('wifi connect requires auth', async () => {
-    const res = await fetch(`${base}/api/wifi/connect`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ssid: 'TestNet', password: 'x' })
+    const app = express();
+    initAPI(app, makeState({ apiKey: 'real-configured-key-123' }));
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
-    assert.equal(res.status, 401);
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/wifi/connect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid: 'TestNet', password: 'x' }),
+        signal: AbortSignal.timeout(5000)
+      });
+      assert.equal(res.status, 401);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

@@ -130,9 +130,11 @@ export function parseDesktopFile(path) {
 }
 
 export function scanDesktopGames(extraDirs = []) {
-  if (process.platform === 'win32' || process.platform === 'darwin') return [];
+  if (process.platform === 'darwin') return [];
   const home = homedir();
-  const dirs = ['/usr/share/applications', join(home, '.local', 'share', 'applications'), ...extraDirs];
+  const dirs = process.platform === 'win32'
+    ? [...extraDirs]
+    : ['/usr/share/applications', join(home, '.local', 'share', 'applications'), ...extraDirs];
   const games = [];
   for (const dir of dirs) {
     if (!existsSync(dir)) continue;
@@ -174,7 +176,8 @@ export function resolveExecutable(execToken) {
     return null;
   }
   // Bare command name — look on PATH (no shell involved).
-  const pathDirs = (process.env.PATH || '').split(':');
+  const separator = process.platform === 'win32' ? ';' : ':';
+  const pathDirs = (process.env.PATH || '').split(separator);
   for (const dir of pathDirs) {
     const candidate = join(dir, execToken);
     try {

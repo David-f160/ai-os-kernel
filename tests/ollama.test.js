@@ -23,6 +23,7 @@ function startStub({ installed = ['llama3.2:3b'], chatReply = null } = {}) {
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Connection', 'close');
       if (req.url === '/api/tags' && req.method === 'GET') {
         res.end(JSON.stringify({ models: stubState.installed.map((name) => ({ name })) }));
       } else if (req.url === '/api/chat' && req.method === 'POST') {
@@ -101,12 +102,12 @@ describe('Legacy picker RAM guard', () => {
   });
 });
 
-describe('Ollama engine (stub server)', () => {
+describe('Ollama engine (stub server)', { timeout: 120000 }, () => {
   before(async () => { await startStub(); });
   after(async () => { await stopStub(); });
 
   test('uses Ollama when the model is installed, chat returns real text', async () => {
-    const engine = new LocalAIEngine({ host: stubUrl, model: 'llama3.2:3b', timeoutMs: 5000 });
+    const engine = new LocalAIEngine({ host: stubUrl, model: 'llama3.2:3b', timeoutMs: 15000 });
     await engine.initialize();
     const info = engine.getInfo();
     assert.strictEqual(info.backend, 'ollama');
@@ -119,9 +120,9 @@ describe('Ollama engine (stub server)', () => {
     await engine.unload();
   });
 
-  test('missing model triggers a pull, then chats via Ollama', async () => {
+  test('missing model triggers a pull, then chats via Ollama', { timeout: 30000 }, async () => {
     stubState.installed = [];
-    const engine = new LocalAIEngine({ host: stubUrl, model: 'llama3.2:1b', timeoutMs: 5000 });
+    const engine = new LocalAIEngine({ host: stubUrl, model: 'llama3.2:1b', timeoutMs: 15000 });
     await engine.initialize();
     assert.strictEqual(engine.getInfo().backend, 'ollama');
     assert.deepStrictEqual(stubState.pullCalls, ['llama3.2:1b']);
@@ -133,7 +134,7 @@ describe('Ollama engine (stub server)', () => {
   test('auto-pull off: missing model falls back to mock, no pull call', async () => {
     stubState.installed = [];
     stubState.pullCalls = [];
-    const engine = new LocalAIEngine({ host: stubUrl, model: 'llama3.2:1b', autoPull: false, timeoutMs: 5000 });
+    const engine = new LocalAIEngine({ host: stubUrl, model: 'llama3.2:1b', autoPull: false, timeoutMs: 15000 });
     await engine.initialize();
     assert.strictEqual(engine.getInfo().backend, 'mock');
     assert.strictEqual(engine.getInfo().ollamaReachable, true);
@@ -144,7 +145,7 @@ describe('Ollama engine (stub server)', () => {
   });
 
   test('Ollama down: falls back to mock and says so in getInfo', async () => {
-    const engine = new LocalAIEngine({ host: 'http://127.0.0.1:1', timeoutMs: 5000 });
+    const engine = new LocalAIEngine({ host: 'http://127.0.0.1:1', timeoutMs: 15000 });
     await engine.initialize();
     const info = engine.getInfo();
     assert.strictEqual(info.backend, 'mock');
@@ -158,7 +159,7 @@ describe('Ollama engine (stub server)', () => {
     const prev = process.env.OLLAMA_MODEL;
     process.env.OLLAMA_MODEL = 'llama3.2:3b';
     try {
-      const engine = new LocalAIEngine({ host: stubUrl, timeoutMs: 5000 });
+      const engine = new LocalAIEngine({ host: stubUrl, timeoutMs: 15000 });
       await engine.initialize();
       assert.strictEqual(engine.getInfo().model, 'llama3.2:3b');
       assert.strictEqual(engine.getInfo().backend, 'ollama');

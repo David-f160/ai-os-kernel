@@ -74,8 +74,10 @@ describe('Security Tests', () => {
 
     test('KeyManager defaults to the configs/ directory', () => {
       const km = new KeyManager();
-      assert.ok(km.keysPath.endsWith('configs/keys.enc'), `keysPath should end with configs/keys.enc, got ${km.keysPath}`);
-      assert.ok(km.masterKeyPath.endsWith('configs/.master.key'), `masterKeyPath should end with configs/.master.key, got ${km.masterKeyPath}`);
+      const normalizedKeysPath = km.keysPath.replace(/\\/g, '/');
+      const normalizedMasterPath = km.masterKeyPath.replace(/\\/g, '/');
+      assert.ok(normalizedKeysPath.endsWith('configs/keys.enc'), `keysPath should end with configs/keys.enc, got ${km.keysPath}`);
+      assert.ok(normalizedMasterPath.endsWith('configs/.master.key'), `masterKeyPath should end with configs/.master.key, got ${km.masterKeyPath}`);
     });
   });
 

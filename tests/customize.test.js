@@ -227,14 +227,14 @@ test('games scan finds .desktop games and ignores non-games and broken Exec path
   writeFileSync(join(dir, 'supertux.desktop'), '[Desktop Entry]\nName=SuperTux\nExec=/usr/games/supertux\nCategories=Game;Arcade;\n');
   writeFileSync(join(dir, 'writer.desktop'), '[Desktop Entry]\nName=Writer\nExec=/usr/bin/writer\nCategories=Office;\n');
   writeFileSync(join(dir, 'broken.desktop'), '[Desktop Entry]\nName=Broken Game\nExec=/nonexistent/game\nCategories=Game;\n');
-  // A real executable on PATH so the game passes the existence check.
   const binDir = mkdtempSync(join(tmpdir(), 'ai-os-bin-'));
-  writeFileSync(join(binDir, 'supertux'), '#!/bin/sh\n');
+  const execName = process.platform === 'win32' ? 'supertux.exe' : 'supertux';
+  writeFileSync(join(binDir, execName), '#!/bin/sh\n');
   const oldPath = process.env.PATH;
-  process.env.PATH = `${binDir}:${oldPath}`;
+  const separator = process.platform === 'win32' ? ';' : ':';
+  process.env.PATH = binDir + separator + oldPath;
   try {
-    // Point Exec at the temp binary instead of /usr/games.
-    writeFileSync(join(dir, 'supertux.desktop'), '[Desktop Entry]\nName=SuperTux\nExec=supertux\nCategories=Game;Arcade;\n');
+    writeFileSync(join(dir, 'supertux.desktop'), '[Desktop Entry]\nName=SuperTux\nExec=' + execName + '\nCategories=Game;Arcade;\n');
     const games = scanDesktopGames([dir]);
     assert.equal(games.length, 1);
     assert.equal(games[0].name, 'SuperTux');
@@ -244,7 +244,6 @@ test('games scan finds .desktop games and ignores non-games and broken Exec path
   }
   assert.equal(parseDesktopFile(join(dir, 'nope.desktop')), null);
 });
-
 test('games scan with no games returns an honest empty state, not fake games', () => {
   const result = scanGames({ steamRoots: [], desktopDirs: [] });
   // In this environment there may genuinely be no Steam/desktop games;
@@ -259,7 +258,7 @@ test('games scan with no games returns an honest empty state, not fake games', (
 test('launchGame only launches ids from the scan, never a caller-supplied path', () => {
   const games = [
     { id: 'steam-celeste', name: 'Celeste', source: 'steam', path: '/x', executable: null },
-    { id: 'steam-fake', name: 'Fake', source: 'steam', path: '/x', executable: '/bin/echo' }
+    { id: 'steam-fake', name: 'Fake', source: 'steam', path: '/x', executable: process.platform === 'win32' ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe') : '/bin/true' }
   ];
   assert.deepEqual(launchGame(games, 'nope').success, false);
   assert.deepEqual(launchGame(games, '/bin/rm').success, false);
