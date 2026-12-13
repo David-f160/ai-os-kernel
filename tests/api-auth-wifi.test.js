@@ -9,6 +9,9 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { initAPI } from '../src/core/api.js';
 
 function makeState(overrides = {}) {
@@ -38,6 +41,17 @@ async function stopServer(server) {
   server.closeAllConnections?.();
   await new Promise((resolve) => server.close(resolve));
 }
+
+describe('Dashboard startup regression', () => {
+  it('renders for immediate and deferred DOM states', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+    const html = readFileSync(join(root, 'src', 'ui', 'dashboard.html'), 'utf8');
+    assert.match(html, /AI OS Workspace/);
+    assert.match(html, /if \(document\.readyState === 'loading'\)/);
+    assert.match(html, /startDashboard\(\)/);
+    assert.match(html, /Loading workspace\.\.\./);
+  });
+});
 
 describe('API auth bootstrap + WiFi honesty', () => {
   let server, base;

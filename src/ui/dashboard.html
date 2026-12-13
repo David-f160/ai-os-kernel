@@ -14,7 +14,7 @@
             min-height: 100vh;
         }
 
-        .dashboard { max-width: 1400px; margin: 0 auto; padding: 20px; }
+        .dashboard { max-width: 1480px; margin: 0 auto; padding: 20px; }
 
         .header {
             display: flex; justify-content: space-between; align-items: center;
@@ -25,8 +25,16 @@
             border-radius: var(--theme-radius, 16px);
         }
 
-        h1 { font-size: 2rem; color: var(--theme-accent, #3b82f6); }
-
+        h1 { font-size: 1.8rem; color: var(--theme-accent, #3b82f6); }
+        .project-kicker {
+            display: inline-flex; align-items: center; gap: 8px;
+            font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase;
+            color: var(--theme-muted, #94a3b8); margin-bottom: 6px;
+        }
+        .project-kicker::before {
+            content: ''; width: 7px; height: 7px; border-radius: 50%;
+            background: var(--theme-accent, #3b82f6);
+        }
         .header-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
         .status-indicator { display: flex; align-items: center; gap: 8px; }
@@ -34,7 +42,7 @@
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 
         /* Layout: 'rows' puts the games widget full-width on top. */
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--theme-gap, 16px); }
+        .loading-state { grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--theme-muted, #94a3b8); }`r`n        .loading-state { grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--theme-muted, #94a3b8); }`r`n        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--theme-gap, 16px); }
         .grid.rows { grid-template-columns: repeat(12, 1fr); }
         .grid.rows .widget { grid-column: span 6; }
         .grid.rows .widget.size-wide { grid-column: span 12; }
@@ -115,6 +123,7 @@
     <div class="dashboard">
         <div class="header">
             <div>
+                <div class="project-kicker">AI OS Workspace</div>
                 <h1>AI OS Dashboard</h1>
                 <p class="muted">Your computer, your way — move things around, pick a theme, or just ask the AI.</p>
             </div>
@@ -132,7 +141,7 @@
             <span class="muted">Tip: try asking the chat “make it dark” or “put my games on the front screen” — or “make me a panel with buttons for dark mode and games first”.</span>
         </div>
 
-        <div class="grid" id="widgetGrid"></div>
+        <div class="grid" id="widgetGrid"><div class="loading-state">Loading workspace...</div></div>
     </div>
 
     <script>
@@ -431,13 +440,22 @@
         }
 
         async function refresh() {
-            await loadThemes();
-            await loadGames();
-            await loadPanels();
-            await loadLayout();
-            loadHardwareInfo();
-            loadPresets();
-            loadWiFiStatus();
+            await Promise.allSettled([loadThemes(), loadGames(), loadPanels()]);
+            try {
+                await loadLayout();
+            } catch (e) {
+                layout = { version: 1, widgets: [
+                    { id: 'chat', size: 'large' },
+                    { id: 'stats', size: 'medium' },
+                    { id: 'apps', size: 'medium' },
+                    { id: 'wifi', size: 'small' }
+                ] };
+                widgetDefs = {};
+                renderWidgets();
+            }
+            void loadHardwareInfo();
+            void loadPresets();
+            void loadWiFiStatus();
             tickClock();
             wireStaticButtons();
         }
@@ -480,10 +498,22 @@
             await refresh();
         });
 
-        document.addEventListener('DOMContentLoaded', () => {
-            refresh();
-            setInterval(tickClock, 1000);
-        });
+        function startDashboard() {
+            refresh().catch(() => {
+                const grid = document.getElementById('widgetGrid');
+                if (grid) grid.innerHTML = '<div class="loading-state">Workspace unavailable - retry in a moment.</div>';
+            });
+            if (!window.__aiOsClockStarted) {
+                window.__aiOsClockStarted = true;
+                setInterval(tickClock, 1000);
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', startDashboard, { once: true });
+        } else {
+            startDashboard();
+        }
     </script>
 </body>
 </html>
