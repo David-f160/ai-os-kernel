@@ -51,7 +51,7 @@ boots, and a fresh clone starts with one command.
   ETag revalidation, games/WiFi-status caching, clock/music/poll
   wake-ups reduced. Accessibility: landmarks, skip link, labels,
   focus, reduced motion, ≥4.5:1 contrast on builtin themes.
-- 284 automated tests.
+- 330 automated tests.
 - USB image and ISO built and booted in QEMU (BIOS + UEFI): reaches
   the AI OS service, `/api/health` healthy, dashboard HTTP 200.
 - Dashboard screenshot-verified desktop / Light / mobile.

@@ -20,7 +20,8 @@ export const WIDGETS = {
   stats: { id: 'stats', name: 'System Stats', description: 'Hardware info: CPU, RAM, model, AI readiness', defaultSize: 'medium' },
   apps: { id: 'apps', name: 'Apps', description: 'Quick presets: coding, gaming, media, and more', defaultSize: 'medium' },
   wifi: { id: 'wifi', name: 'WiFi', description: 'Real WiFi status, scan and connect (nmcli on Linux, netsh on Windows)', defaultSize: 'medium' },
-  apikeys: { id: 'apikeys', name: 'API Keys', description: 'Add cloud AI keys (OpenRouter, Groq, OpenAI, custom) — stored encrypted on this PC, rotation picks the best working model', defaultSize: 'large' }
+  apikeys: { id: 'apikeys', name: 'API Keys', description: 'Add cloud AI keys (OpenRouter, Groq, OpenAI, custom) — stored encrypted on this PC, rotation picks the best working model', defaultSize: 'large' },
+  permissions: { id: 'permissions', name: 'Permissions', description: 'Choose what the AI is allowed to do on this PC — power is off by default, and risky actions ask first', defaultSize: 'large' }
 };
 
 export const WIDGET_SIZES = ['small', 'medium', 'large', 'wide'];
@@ -41,11 +42,12 @@ export function defaultLayout() {
       { id: 'apps', size: 'medium' },
       { id: 'wifi', size: 'medium' },
       { id: 'music', size: 'medium' },
-      // Last by default: key setup matters, but the dashboard is a
-      // home screen first, not a settings page. Removable/re-addable
-      // like every widget; existing saved layouts just gain it in
-      // the Add-a-widget list.
-      { id: 'apikeys', size: 'large' }
+      // Last by default: key setup and permissions matter, but the
+      // dashboard is a home screen first, not a settings page.
+      // Removable/re-addable like every widget; existing saved
+      // layouts just gain them in the Add-a-widget list.
+      { id: 'apikeys', size: 'large' },
+      { id: 'permissions', size: 'large' }
     ]
   };
 }

@@ -33,7 +33,7 @@ API Keys widget, or install Ollama for fully local answers.
 - Hardening: capped provider responses, authenticated sensitive
   reads, salted music ids, multi-process-safe vault writes
 - Faster dashboard (gzip + caching), accessibility pass
-- 284 automated tests
+- 330 automated tests
 
 ## Honest limits
 - Real hardware USB boot untested by us — your PC is the real test;

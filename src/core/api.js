@@ -27,6 +27,8 @@ import { PerformanceManager } from '../ui/performance.js';
 import { scanGames, launchGame } from '../games/games.js';
 import { createNetworkManager, validateSsid, validateWifiPassword } from '../network/manager.js';
 import { createMusicLibrary, streamTrack } from '../music/library.js';
+import { createCommandService, listCommands } from '../commands/registry.js';
+import { parseCommandIntent } from '../commands/intent.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -164,7 +166,10 @@ export function initAPI(app, systemState) {
   // key-guessing oracle once auth is on.
   const SENSITIVE_GET_PATHS = new Set([
     '/api/hardware', '/api/wifi/status', '/api/wifi/scan',
-    '/api/music', '/api/games', '/api/panels'
+    '/api/music', '/api/games', '/api/panels',
+    // Permission switches + recent command activity reveal what
+    // the AI may do and has done on this PC.
+    '/api/permissions'
   ]);
   app.use((req, res, next) => {
     if (rateLimitOff || !req.path.startsWith('/api/')) return next();
@@ -245,6 +250,12 @@ export function initAPI(app, systemState) {
     return secretEquals(createHash('sha256').update(presented).digest('hex'), hash);
   }
 
+  // Command-service test hooks (execFile/platform/clock/file paths/
+  // launch+scan stubs). Production leaves this unset; the kernel
+  // does not need to pass anything.
+  const commandOptions = systemState.commandOptions || {};
+  const scanGamesFn = commandOptions.scanGames || scanGames;
+
   /** The live OS pieces a panel button's action needs. */
   function panelContext() {
     return {
@@ -253,10 +264,45 @@ export function initAPI(app, systemState) {
       ai: systemState.ai,
       performance: performanceManager,
       refreshGames: () => {
-        const result = scanGames();
+        const result = scanGamesFn();
         systemState.games = result.games;
         return result;
       }
+    };
+  }
+
+  /**
+   * Build+store a panel from a plain-words request. Shared by the
+   * chat pipeline and the dashboard-create-panel command so panel
+   * creation has exactly one implementation. Returns
+   * { ok, message, panel? } — message is safe to audit (it never
+   * echoes the request text).
+   */
+  function createPanelFromRequest(message) {
+    const existingIds = panelManager.listPanels().map((p) => p.id);
+    const { panel, skipped } = buildPanelFromRequest(message, existingIds);
+    const skippedNote = skipped.length > 0
+      ? ` I could not add buttons for: ${skipped.join(', ')} — panel buttons can only do the listed safe actions.`
+      : '';
+    if (panel.buttons.length === 0) {
+      return {
+        ok: false,
+        message: `I could not make a panel from that — I did not recognise any buttons I am allowed to make.${skippedNote} Try "make me a panel with buttons for dark mode and games first".`
+      };
+    }
+    let created;
+    try {
+      created = panelManager.createPanel(panel);
+    } catch (error) {
+      // e.g. the panel count cap — say so plainly, don't 500.
+      return { ok: false, message: `I could not make that panel: ${error.message}` };
+    }
+    try { layoutManager.addPanelWidget(created.id); } catch { /* already on screen */ }
+    const buttonList = created.buttons.map((b) => b.label).join(', ');
+    return {
+      ok: true,
+      message: `Made a panel "${created.title}" with ${created.buttons.length} button(s): ${buttonList}.${skippedNote}`,
+      panel: created
     };
   }
 
@@ -481,6 +527,45 @@ export function initAPI(app, systemState) {
     return streamTrack(req, res, track);
   });
 
+  // ---- Voice/chat/button commands + permissions ----
+  // The AI may only run the fixed allowlist in
+  // src/commands/registry.js, gated per category by
+  // configs/permissions.json, with single-use confirmation tokens
+  // for network-connect / system-actions / power. The context
+  // closure hands the service the live OS pieces per call; tests
+  // stub effects via systemState.commandOptions (execFile,
+  // platform, now, confirmationTtlMs, permissionsPath, auditPath,
+  // launchGame, scanGames) or inject systemState.commandService.
+  const commandService = systemState.commandService ||
+    (systemState.commandService = createCommandService({
+      now: commandOptions.now,
+      confirmationTtlMs: commandOptions.confirmationTtlMs,
+      execFile: commandOptions.execFile,
+      platform: commandOptions.platform,
+      permissionsOptions: commandOptions.permissionsPath
+        ? { filePath: commandOptions.permissionsPath } : undefined,
+      auditOptions: {
+        ...(commandOptions.auditPath ? { filePath: commandOptions.auditPath } : {}),
+        ...(commandOptions.now ? { now: commandOptions.now } : {})
+      },
+      context: () => ({
+        themeManager,
+        layoutManager,
+        network,
+        hardware: systemState.hardware || null,
+        aiInfo: systemState.ai?.getInfo?.() || null,
+        homeDir: commandOptions.homeDir,
+        refreshGames: () => {
+          const result = scanGamesFn();
+          systemState.games = result.games;
+          return result;
+        },
+        launchGame: commandOptions.launchGame ||
+          ((id) => launchGame(systemState.games || [], id)),
+        createPanelFromRequest
+      })
+    }));
+
   // True when any credential exists at all (single key or multi-key).
   // Used for the first-run bootstrap: with no key configured yet, the
   // key-management endpoints stay open so the first key can be created.
@@ -577,7 +662,15 @@ export function initAPI(app, systemState) {
 
   // AI chat endpoint with system customization and multi-key support
   app.post('/api/chat', validateApiKey, async (req, res) => {
-    const { message, apiKey, keyId, context } = req.body || {};
+    const { message, apiKey, keyId, context, source: rawSource } = req.body || {};
+
+    // Voice transcripts arrive through this same pipeline with
+    // source:'voice' so command audit entries say where the words
+    // came from. Anything else is a client bug, not a command.
+    if (rawSource !== undefined && rawSource !== 'voice' && rawSource !== 'chat') {
+      return res.status(400).json({ error: "source must be 'voice' or 'chat'" });
+    }
+    const source = rawSource || 'chat';
 
     // A message is required — never call .toLowerCase() on undefined.
     if (typeof message !== 'string' || !message.trim()) {
@@ -602,50 +695,37 @@ export function initAPI(app, systemState) {
       // answered locally by a small intent parser — they never go to
       // the cloud and never need a model. The parser only ever builds
       // panels out of allowlisted actions; anything it cannot do is
-      // reported in plain words instead of being invented.
+      // reported in plain words instead of being invented. Panel
+      // creation is a dashboard-category command: with that category
+      // off in Permissions, the AI must not do it (the owner's own
+      // manual controls are unaffected).
       const panelReq = parsePanelRequest(message);
       if (panelReq) {
-        const existingIds = panelManager.listPanels().map((p) => p.id);
-        const { panel, skipped } = buildPanelFromRequest(message, existingIds);
-        const skippedNote = skipped.length > 0
-          ? ` I could not add buttons for: ${skipped.join(', ')} — panel buttons can only do the listed safe actions.`
-          : '';
-        if (panel.buttons.length === 0) {
+        const gate = commandService.dashboardGate('dashboard-create-panel', source);
+        if (gate) {
           return res.json({
             response: {
-              text: `I could not make a panel from that — I did not recognise any buttons I am allowed to make.${skippedNote} Try "make me a panel with buttons for dark mode and games first".`,
-              type: 'panel',
+              text: gate.message,
+              type: 'command',
               applied: false,
+              command: gate,
               backend: 'local',
               mode: aiModel?.getInfo?.().mode || 'hybrid',
               scrubbed: false
             }
           });
         }
-        let created;
-        try {
-          created = panelManager.createPanel(panel);
-        } catch (error) {
-          // e.g. the panel count cap — say so in chat, don't 500.
-          return res.json({
-            response: {
-              text: `I could not make that panel: ${error.message}`,
-              type: 'panel',
-              applied: false,
-              backend: 'local',
-              mode: aiModel?.getInfo?.().mode || 'hybrid',
-              scrubbed: false
-            }
-          });
-        }
-        try { layoutManager.addPanelWidget(created.id); } catch { /* already on screen */ }
-        const buttonList = created.buttons.map((b) => b.label).join(', ');
+        const outcome = createPanelFromRequest(message);
+        const command = outcome.ok
+          ? commandService.recordExecuted('dashboard-create-panel', source, outcome.message)
+          : commandService.recordRefusal('dashboard-create-panel', source, outcome.message);
         return res.json({
           response: {
-            text: `Made a panel "${created.title}" with ${created.buttons.length} button(s): ${buttonList}.${skippedNote}`,
+            text: outcome.message,
             type: 'panel',
-            applied: true,
-            panel: created,
+            applied: outcome.ok,
+            ...(outcome.ok ? { panel: outcome.panel } : {}),
+            command,
             themeId: themeManager.getCurrentTheme().id,
             layout: layoutManager.getLayout(),
             backend: 'local',
@@ -659,18 +739,90 @@ export function initAPI(app, systemState) {
       // screen") are answered locally by a small intent parser — they
       // never go to the cloud and never need a model. This runs before
       // the personalization / hybrid paths so a restyle is applied
-      // immediately and the reply can say what changed.
+      // immediately and the reply can say what changed. Also a
+      // dashboard-category command (see panel note above).
       const restyle = parseRestyle(message);
       if (restyle) {
+        const restyleCommandId = {
+          'apply-theme': 'dashboard-apply-theme',
+          'reset': 'dashboard-reset-layout',
+          'games-front': 'dashboard-games-first',
+          'hide-widget': 'dashboard-hide-widget',
+          'show-widget': 'dashboard-show-widget'
+        }[restyle.action.type] || 'dashboard-apply-theme';
+        const gate = commandService.dashboardGate(restyleCommandId, source);
+        if (gate) {
+          return res.json({
+            response: {
+              text: gate.message,
+              type: 'command',
+              applied: false,
+              command: gate,
+              themeId: themeManager.getCurrentTheme().id,
+              layout: layoutManager.getLayout(),
+              backend: 'local',
+              mode: aiModel?.getInfo?.().mode || 'hybrid',
+              scrubbed: false
+            }
+          });
+        }
         const result = applyRestyle(restyle, { themeManager, layoutManager });
         const text = result.applied
           ? result.summary
           : `I could not do that: ${result.reason}`;
+        const command = result.applied
+          ? commandService.recordExecuted(restyleCommandId, source, text)
+          : commandService.recordRefusal(restyleCommandId, source, text);
         return res.json({
           response: {
             text,
             type: 'restyle',
             applied: result.applied,
+            command,
+            themeId: themeManager.getCurrentTheme().id,
+            layout: layoutManager.getLayout(),
+            backend: 'local',
+            mode: aiModel?.getInfo?.().mode || 'hybrid',
+            scrubbed: false
+          }
+        });
+      }
+
+      // Command requests ("open calculator", "lock my computer",
+      // "play music", "scan wifi", "launch <scanned game>",
+      // "shut down my computer") map deterministically from the
+      // user's own words to the allowlist in src/commands/ — model
+      // output never selects commands. Reported speech, negations
+      // and info questions fall through to normal chat inside the
+      // parser. Confirmation-required commands come back with a
+      // token for the dashboard Confirm button; nothing runs yet.
+      let gamesForIntent = systemState.games || [];
+      if (/\b(?:open|launch|start|play)\b/i.test(message)) {
+        // Launch resolution needs a fresh scan, not a stale list.
+        try {
+          const scan = scanGamesFn();
+          systemState.games = scan.games;
+          gamesForIntent = scan.games;
+        } catch { /* keep the last scan */ }
+      }
+      const intent = parseCommandIntent(message, { games: gamesForIntent });
+      if (intent) {
+        const outcome = intent.refused
+          ? commandService.recordRefusal('launch-game', source, intent.refused)
+          : await commandService.execute({
+            commandId: intent.commandId,
+            args: intent.args,
+            source
+          });
+        const text = outcome.status === 'confirmation-required'
+          ? `${outcome.message} (The confirmation expires in about 2 minutes — ignoring it does nothing.)`
+          : outcome.message;
+        return res.json({
+          response: {
+            text,
+            type: 'command',
+            applied: outcome.status === 'executed',
+            command: outcome,
             themeId: themeManager.getCurrentTheme().id,
             layout: layoutManager.getLayout(),
             backend: 'local',
@@ -995,6 +1147,56 @@ export function initAPI(app, systemState) {
     } catch (error) {
       res.status(400).json({ error: error.message, details: error.details || undefined });
     }
+  });
+
+  // ---- Permissions + commands (voice / chat / buttons) ----
+  // Authenticated like every other state-changing surface; the
+  // permission check itself is server-side on every execute and
+  // again on confirm (see src/commands/registry.js). Refusals are
+  // domain results (200 + status:'refused'), not HTTP errors, so
+  // the dashboard/voice layer can speak the message as-is.
+
+  app.get('/api/permissions', validateApiKey, (req, res) => {
+    res.json({
+      categories: commandService.permissions.listCategories(),
+      commands: listCommands(),
+      recentActivity: commandService.audit.recent(20)
+    });
+  });
+
+  app.post('/api/permissions', validateApiKey, (req, res) => {
+    const { category, enabled } = req.body || {};
+    if (typeof category !== 'string' || typeof enabled !== 'boolean') {
+      return res.status(400).json({ error: 'category (string) and enabled (boolean) are required' });
+    }
+    let categories;
+    try {
+      categories = commandService.permissions.setEnabled(category, enabled);
+    } catch {
+      return res.status(500).json({ error: 'Could not save permissions on this machine' });
+    }
+    if (!categories) {
+      return res.status(400).json({ error: `Unknown permission category: ${category}` });
+    }
+    return res.json({ categories });
+  });
+
+  app.post('/api/commands/execute', validateApiKey, async (req, res) => {
+    const { commandId, args, source } = req.body || {};
+    // A direct API call with no source is a dashboard button; an
+    // explicitly wrong source is refused by the service.
+    const outcome = await commandService.execute({
+      commandId,
+      args,
+      source: source === undefined ? 'button' : source
+    });
+    res.json(outcome);
+  });
+
+  app.post('/api/commands/confirm', validateApiKey, async (req, res) => {
+    const { confirmationToken, commandId } = req.body || {};
+    const outcome = await commandService.confirm({ confirmationToken, commandId });
+    res.json(outcome);
   });
 
   // Health check — open, minimal: no uptime/process detail.

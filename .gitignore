@@ -33,3 +33,8 @@ build/limine-usb.conf
 configs/secrets.env
 configs/.setup-complete.json
 configs/theme.json
+
+# Command permissions + audit log (user data: what the AI may do
+# and what it did on this PC — never committed)
+configs/permissions.json
+configs/command-audit.jsonl

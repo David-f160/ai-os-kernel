@@ -194,6 +194,60 @@
             .music-controls .btn { flex: 1; }
         }
 
+        /* Voice chat controls + Permissions widget + confirmation
+           dialog. All colours come from the theme vars (inset/border
+           included) so Minimal Dark/Light/Console and user themes
+           stay coherent; tap targets are at least 44px. */
+        .voice-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+        .voice-btn { min-height: 44px; }
+        .voice-btn.listening { border-color: var(--theme-accent, #3b82f6); background: color-mix(in srgb, var(--theme-accent, #3b82f6) 25%, var(--theme-inset, transparent)); }
+        .voice-status { flex: 1; min-width: min(180px, 100%); font-size: 0.9rem; line-height: 1.4; color: var(--theme-muted, #94a3b8); overflow-wrap: anywhere; }
+        .voice-status.error { color: var(--theme-error, #f87171); }
+        .voice-privacy { font-size: 0.82rem; line-height: 1.45; color: var(--theme-muted, #94a3b8); margin-bottom: 8px; }
+        .voice-transcript { font-size: 0.92rem; line-height: 1.45; min-height: 1.2em; margin-bottom: 8px; overflow-wrap: anywhere; }
+        .perm-help { color: var(--theme-muted, #94a3b8); font-size: 0.92rem; line-height: 1.55; margin-bottom: 12px; }
+        .perm-help strong { color: var(--theme-text, #fff); }
+        .perm-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+        .perm-status { font-size: 0.92rem; line-height: 1.45; overflow-wrap: anywhere; }
+        .perm-status.error { color: var(--theme-error, #f87171); }
+        .perm-status.ok { color: var(--theme-ok, #34d399); }
+        .perm-section { margin-top: 16px; }
+        .perm-section h3 { font-size: 0.95rem; margin-bottom: 8px; }
+        .perm-section h4 { font-size: 0.9rem; margin: 12px 0 6px; color: var(--theme-muted, #94a3b8); }
+        .perm-category {
+            background: var(--theme-inset, rgba(0,0,0,0.2)); border: 1px solid var(--theme-border, transparent);
+            border-radius: 8px; padding: 12px; margin-bottom: 8px;
+        }
+        .perm-category-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .perm-category-name { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+        .perm-badge {
+            display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px;
+            border: 1px solid var(--theme-accent, #3b82f6); color: var(--theme-text, #fff);
+            font-size: 0.78rem; font-weight: 600; white-space: nowrap; vertical-align: middle;
+        }
+        .perm-toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: 44px; padding: 4px 2px; flex: none; }
+        .perm-toggle input[type="checkbox"] { width: 24px; height: 24px; accent-color: var(--theme-accent, #3b82f6); cursor: pointer; flex: none; }
+        .perm-state { font-weight: 600; min-width: 2.2em; }
+        .perm-desc { color: var(--theme-muted, #94a3b8); font-size: 0.9rem; line-height: 1.5; margin-top: 6px; overflow-wrap: anywhere; }
+        .perm-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+        .perm-item {
+            background: var(--theme-inset, rgba(0,0,0,0.2)); border: 1px solid var(--theme-border, transparent);
+            border-radius: 8px; padding: 10px 12px; font-size: 0.92rem; line-height: 1.5; overflow-wrap: anywhere;
+        }
+        .confirm-dialog {
+            background: var(--theme-surface, #1e293b); color: var(--theme-text, #f1f5f9);
+            border: 1px solid var(--theme-border, rgba(255,255,255,0.2));
+            border-radius: var(--theme-radius, 16px); padding: 20px;
+            width: min(480px, calc(100vw - 32px)); max-width: calc(100vw - 32px); margin: auto;
+        }
+        .confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+        .confirm-dialog h2 { font-size: 1.2rem; margin-bottom: 10px; }
+        .confirm-dialog p { line-height: 1.55; margin-bottom: 10px; overflow-wrap: anywhere; }
+        .confirm-status.error { color: var(--theme-error, #f87171); }
+        .confirm-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; margin-top: 14px; }
+        .confirm-actions .btn { min-height: 44px; flex: 1; }
+        .confirm-note { font-size: 0.85rem; margin-top: 12px; margin-bottom: 0; }
+
         .clock-big { font-size: 2.2rem; font-weight: bold; }
         .muted { color: var(--theme-muted, #94a3b8); }
         .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: var(--theme-gap, 16px); }
@@ -246,6 +300,21 @@
 
         <main class="grid" id="widgetGrid" tabindex="-1"><div class="loading-state">Loading workspace...</div></main>
     </div>
+
+    <!-- Confirmation pop-up for "asks first" commands. It lives
+         outside the widget grid so a dashboard refresh cannot kill
+         a pending confirmation. Only the Confirm button confirms. -->
+    <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage confirmExpiry">
+        <h2 id="confirmTitle">Are you sure?</h2>
+        <p id="confirmMessage"></p>
+        <p class="muted" id="confirmExpiry"></p>
+        <p class="confirm-status" id="confirmStatus" aria-live="polite"></p>
+        <div class="confirm-actions">
+            <button type="button" class="btn btn-ghost" id="confirmCancelBtn">Cancel</button>
+            <button type="button" class="btn" id="confirmRunBtn">Confirm</button>
+        </div>
+        <p class="muted confirm-note">Only pressing Confirm counts — saying “yes” in chat does not.</p>
+    </dialog>
 
     <script>
         // No hard-coded key: on a fresh install no key is configured
@@ -387,6 +456,7 @@
                 return;
             }
             if (id === 'music' && act === 'remove') musicAudio.pause();
+            if (id === 'chat' && act === 'remove') { stopVoiceListening(); stopSpeaking(); }
             const idx = layout.widgets.findIndex((w) => w.id === id);
             if (idx === -1) return;
             const widgets = [...layout.widgets];
@@ -512,15 +582,26 @@
                 }
                 case 'clock':
                     return widgetCard(id, 'Clock', `<div class="clock-big" id="clockTime">--:--</div><div class="muted" id="clockDate"></div>`);
-                case 'chat':
-                    return widgetCard(id, 'AI Chat', `
+                case 'chat': {
+                    const card = widgetCard(id, 'AI Chat', `
                         <div class="message-container" id="messageContainer" role="log" aria-live="polite" aria-label="Chat messages">
                             <div class="message ai">Hello! Tell me how you want your computer to look — try “make it dark” or “put my games on the front screen”. If the header says “Demo AI (mock)”, no real model is connected yet: add a free key in the API Keys widget (or start Ollama) for real answers.</div>
                         </div>
+                        <div class="voice-bar">
+                            <button class="btn btn-small btn-ghost voice-btn" id="voiceMicBtn" type="button" aria-pressed="false" aria-label="Talk to the AI with your voice">🎤 Talk</button>
+                            <button class="btn btn-small btn-ghost voice-btn" id="ttsToggleBtn" type="button" aria-pressed="false" aria-label="Read AI replies out loud">🔊 Read replies: Off</button>
+                            <button class="btn btn-small btn-ghost voice-btn" id="ttsStopBtn" type="button" hidden>Stop speaking</button>
+                            <span class="voice-status" id="voiceStatus" aria-live="polite"></span>
+                        </div>
+                        <p class="voice-privacy">Privacy: voice typing is done by your browser, which may send your audio to its maker's speech service to turn it into text. AI OS itself stores no audio — only the text is sent, like a typed message.</p>
+                        <p class="voice-transcript" id="voiceTranscript" aria-live="polite"></p>
                         <div class="chat-input">
                             <input type="text" id="userInput" aria-label="Message the AI" placeholder="Try “make it dark”…">
                             <button class="btn" id="sendBtn">Send</button>
                         </div>`);
+                    wireChatWidget(card);
+                    return card;
+                }
                 case 'stats':
                     return widgetCard(id, 'System Stats', `
                         <div class="hardware-grid">
@@ -623,6 +704,32 @@
                         <p class="music-message" id="musicMessage" aria-live="polite"></p>
                         <ul class="music-list" id="musicList"></ul>`);
                     wireMusicWidget(card);
+                    return card;
+                }
+                case 'permissions': {
+                    const card = widgetCard(id, 'Permissions', `
+                        <p class="perm-help"><strong>Power is off by default.</strong>
+                        The AI can only use a category you turn on here — voice and typed chat
+                        follow the same permissions. Anything marked <span class="perm-badge">asks first</span>
+                        still needs you to press Confirm in a pop-up before it runs.
+                        Saying “yes” in chat never counts as confirmation.</p>
+                        <div class="perm-actions">
+                            <button class="btn btn-small btn-ghost" id="permRefreshBtn" type="button">Refresh</button>
+                            <p class="perm-status" id="permStatus" aria-live="polite"></p>
+                        </div>
+                        <div class="perm-section">
+                            <h3>What the AI is allowed to do</h3>
+                            <div id="permCategories"><p class="muted">Loading permissions…</p></div>
+                        </div>
+                        <div class="perm-section">
+                            <h3>Commands</h3>
+                            <div id="permCommands"><p class="muted">Loading commands…</p></div>
+                        </div>
+                        <div class="perm-section">
+                            <h3>Recent activity</h3>
+                            <ul class="perm-list" id="permActivity"><li class="perm-item muted">Loading recent activity…</li></ul>
+                        </div>`);
+                    wirePermissionsWidget(card);
                     return card;
                 }
                 default:
@@ -1204,6 +1311,619 @@
             });
         }
 
+        // --- Permissions widget + voice chat + confirmation -------
+        // Backend contract (built in parallel):
+        //   GET  /api/permissions -> {categories, commands, recentActivity}
+        //   POST /api/permissions {category, enabled, apiKey}
+        //   POST /api/commands/execute {commandId, args, source, apiKey}
+        //   POST /api/commands/confirm {confirmationToken, apiKey}
+        //   POST /api/chat may carry source:'voice'; its response may
+        //   carry response.command {status, commandId, message,
+        //   confirmationToken?, expiresAt?, result?}.
+        // Auth follows the existing pattern: the stored ai_os_api_key
+        // (or the in-memory unlock key) as header + apiKey field. No
+        // new secret is ever put in localStorage — the only thing
+        // stored below is the read-replies on/off preference.
+        // Server strings are rendered with textContent only.
+        // IMPORTANT: chat text like "yes" must NEVER confirm a
+        // command. Only the Confirm button in the dialog below
+        // calls /api/commands/confirm.
+        function authedApi(path, options = {}) {
+            // keysApi already attaches the auth header and keeps the
+            // HTTP status on the error (for honest 401 messages).
+            return keysApi(path, options);
+        }
+
+        function authApiKey() {
+            return keysAuthKey || API_KEY;
+        }
+
+        function setPermStatus(text, kind) {
+            const el = document.getElementById('permStatus');
+            if (!el) return;
+            el.textContent = text || '';
+            el.className = `perm-status${kind ? ` ${kind}` : ''}`;
+            schedulePackMasonry();
+        }
+
+        function asksFirstBadge() {
+            const badge = document.createElement('span');
+            badge.className = 'perm-badge';
+            badge.textContent = 'asks first';
+            return badge;
+        }
+
+        function permEmptyNote(text) {
+            const p = document.createElement('p');
+            p.className = 'muted';
+            p.textContent = text;
+            return p;
+        }
+
+        async function loadPermissions(restoreCategoryId) {
+            const catsEl = document.getElementById('permCategories');
+            const cmdsEl = document.getElementById('permCommands');
+            const activityEl = document.getElementById('permActivity');
+            if (!catsEl || !cmdsEl || !activityEl) return;
+            let data;
+            try {
+                data = await authedApi('/permissions');
+            } catch (e) {
+                catsEl.innerHTML = '';
+                catsEl.appendChild(permEmptyNote('Permissions could not be loaded, so nothing can be changed here right now.'));
+                cmdsEl.innerHTML = '';
+                cmdsEl.appendChild(permEmptyNote('Commands could not be loaded.'));
+                activityEl.innerHTML = '';
+                const li = document.createElement('li');
+                li.className = 'perm-item muted';
+                li.textContent = 'Recent activity could not be loaded.';
+                activityEl.appendChild(li);
+                setPermStatus(e.status === 401
+                    ? 'Permissions are locked: unlock with your API key in the API Keys widget, then press Refresh.'
+                    : `Could not load permissions: ${e.message}`, 'error');
+                schedulePackMasonry();
+                return;
+            }
+
+            const categories = Array.isArray(data.categories) ? data.categories : [];
+            const commands = Array.isArray(data.commands) ? data.commands : [];
+            const recentActivity = Array.isArray(data.recentActivity) ? data.recentActivity : [];
+
+            catsEl.innerHTML = '';
+            if (categories.length === 0) {
+                catsEl.appendChild(permEmptyNote('No permission categories were reported by the server yet — the AI has no command power until some appear here and you turn them on.'));
+            }
+            categories.forEach((cat) => {
+                const label = cat.label || cat.id || 'Unnamed category';
+                const row = document.createElement('div');
+                row.className = 'perm-category';
+                const head = document.createElement('div');
+                head.className = 'perm-category-head';
+                const name = document.createElement('span');
+                name.className = 'perm-category-name';
+                name.textContent = label;
+                if (cat.requiresConfirmation) name.appendChild(asksFirstBadge());
+                const toggle = document.createElement('label');
+                toggle.className = 'perm-toggle';
+                const state = document.createElement('span');
+                state.className = 'perm-state';
+                state.textContent = cat.enabled ? 'On' : 'Off';
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = Boolean(cat.enabled);
+                checkbox.dataset.permCategory = cat.id || '';
+                checkbox.setAttribute('aria-label', `Allow the AI to use ${label}`);
+                toggle.appendChild(state);
+                toggle.appendChild(checkbox);
+                head.appendChild(name);
+                head.appendChild(toggle);
+                row.appendChild(head);
+                if (cat.description) {
+                    const desc = document.createElement('p');
+                    desc.className = 'perm-desc';
+                    desc.textContent = cat.description;
+                    row.appendChild(desc);
+                }
+                checkbox.addEventListener('change', async () => {
+                    const enabled = checkbox.checked;
+                    checkbox.disabled = true;
+                    state.textContent = enabled ? 'Turning on…' : 'Turning off…';
+                    setPermStatus('');
+                    try {
+                        await authedApi('/permissions', {
+                            method: 'POST',
+                            body: JSON.stringify({ category: cat.id, enabled, apiKey: authApiKey() })
+                        });
+                        setPermStatus(`${label} is now ${enabled ? 'on' : 'off'}.`, 'ok');
+                        // Re-read so toggles + recent activity show the
+                        // server's real state, keeping keyboard focus
+                        // on the toggle the user just used.
+                        await loadPermissions(cat.id);
+                    } catch (e) {
+                        checkbox.checked = !enabled;
+                        state.textContent = !enabled ? 'On' : 'Off';
+                        setPermStatus(e.status === 401
+                            ? 'That change needs your API key — unlock it in the API Keys widget, then try again. Nothing was changed.'
+                            : `Could not change ${label}: ${e.message}. Nothing was changed.`, 'error');
+                    } finally {
+                        checkbox.disabled = false;
+                    }
+                });
+                catsEl.appendChild(row);
+            });
+
+            cmdsEl.innerHTML = '';
+            if (commands.length === 0) {
+                cmdsEl.appendChild(permEmptyNote('No commands were reported by the server yet.'));
+            } else {
+                const groups = new Map();
+                categories.forEach((cat) => groups.set(cat.id, { label: cat.label || cat.id, items: [] }));
+                commands.forEach((cmd) => {
+                    if (!groups.has(cmd.category)) {
+                        groups.set(cmd.category, { label: cmd.category || 'Other', items: [] });
+                    }
+                    groups.get(cmd.category).items.push(cmd);
+                });
+                groups.forEach((group) => {
+                    if (group.items.length === 0) return;
+                    const heading = document.createElement('h4');
+                    heading.textContent = group.label;
+                    cmdsEl.appendChild(heading);
+                    const list = document.createElement('ul');
+                    list.className = 'perm-list';
+                    group.items.forEach((cmd) => {
+                        const li = document.createElement('li');
+                        li.className = 'perm-item';
+                        const title = document.createElement('strong');
+                        title.textContent = cmd.label || cmd.id || 'Unnamed command';
+                        li.appendChild(title);
+                        if (cmd.requiresConfirmation) li.appendChild(asksFirstBadge());
+                        if (cmd.description) {
+                            const desc = document.createElement('div');
+                            desc.className = 'muted';
+                            desc.textContent = cmd.description;
+                            li.appendChild(desc);
+                        }
+                        list.appendChild(li);
+                    });
+                    cmdsEl.appendChild(list);
+                });
+            }
+
+            activityEl.innerHTML = '';
+            if (recentActivity.length === 0) {
+                const li = document.createElement('li');
+                li.className = 'perm-item muted';
+                li.textContent = 'No command activity yet — when the AI runs a command, asks first, or is refused, it will show up here.';
+                activityEl.appendChild(li);
+            } else {
+                recentActivity.slice(0, 20).forEach((entry) => {
+                    const li = document.createElement('li');
+                    li.className = 'perm-item';
+                    const when = entry.timestamp && !Number.isNaN(Date.parse(entry.timestamp))
+                        ? new Date(entry.timestamp).toLocaleString()
+                        : (entry.timestamp || 'Unknown time');
+                    const summary = document.createElement('div');
+                    summary.textContent = [when, entry.commandId, entry.source ? `via ${entry.source}` : '', entry.result]
+                        .filter(Boolean).join(' · ');
+                    li.appendChild(summary);
+                    if (entry.message) {
+                        const msg = document.createElement('div');
+                        msg.className = 'muted';
+                        msg.textContent = entry.message;
+                        li.appendChild(msg);
+                    }
+                    activityEl.appendChild(li);
+                });
+            }
+
+            if (restoreCategoryId) {
+                const toggle = [...catsEl.querySelectorAll('input[data-perm-category]')]
+                    .find((el) => el.dataset.permCategory === restoreCategoryId);
+                if (toggle) toggle.focus();
+            }
+            schedulePackMasonry();
+        }
+
+        function wirePermissionsWidget(card) {
+            card.querySelector('#permRefreshBtn').addEventListener('click', () => void loadPermissions());
+        }
+
+        // Browser-side media actions a command result may request
+        // (result.clientAction). Unknown actions are ignored
+        // gracefully — the command's message is already shown.
+        async function playMusicFromCommand(result) {
+            if (result && result.trackId) {
+                if (!musicTracks.some((t) => t.id === result.trackId)) await loadMusic();
+                const idx = musicTracks.findIndex((t) => t.id === result.trackId);
+                if (idx >= 0) { playMusicTrack(idx); return; }
+            }
+            if (musicCurrentId) {
+                musicAudio.play().catch((e) => setMusicMessage(`Could not play: ${e.message}`, 'error'));
+                syncMusicUi();
+                return;
+            }
+            if (musicTracks.length === 0) await loadMusic();
+            if (musicTracks.length > 0) playMusicTrack(0);
+            else addMessage('ai', 'No music tracks are loaded yet, so there is nothing to play. Add files to your Music folder, then try again.');
+        }
+
+        function handleClientAction(result) {
+            const action = result && result.clientAction;
+            if (!action) return;
+            switch (action) {
+                case 'music-play':
+                    void playMusicFromCommand(result);
+                    break;
+                case 'music-pause':
+                    musicAudio.pause();
+                    syncMusicUi();
+                    break;
+                case 'music-stop':
+                    musicAudio.pause();
+                    musicAudio.currentTime = 0;
+                    syncMusicUi();
+                    break;
+                case 'music-next':
+                    stepMusicTrack(1);
+                    break;
+                case 'music-previous':
+                case 'music-prev':
+                    stepMusicTrack(-1);
+                    break;
+                case 'music-volume': {
+                    const volume = Number(result.volume);
+                    if (Number.isFinite(volume)) {
+                        musicAudio.volume = Math.min(1, Math.max(0, volume > 1 ? volume / 100 : volume));
+                        syncMusicUi();
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        // --- Confirmation dialog ----------------------------------
+        let pendingConfirmation = null;
+        const confirmationQueue = [];
+        let confirmExpiryTimer = null;
+        let confirmReturnFocus = null;
+
+        function handleCommandResult(command, chatText) {
+            if (!command || typeof command !== 'object') return;
+            if (command.status === 'confirmation-required') {
+                if (command.confirmationToken) {
+                    showConfirmation(command);
+                } else {
+                    addMessage('ai', command.message || 'That needs confirmation, but no confirmation button was provided, so nothing was done.');
+                }
+                return;
+            }
+            handleClientAction(command.result || command);
+            if (command.message && command.message !== chatText) addMessage('ai', command.message);
+            void loadPermissions();
+        }
+
+        function showConfirmation(command) {
+            const dialog = document.getElementById('confirmDialog');
+            if (!dialog) {
+                addMessage('ai', 'That needs confirmation, but the confirmation pop-up is unavailable, so nothing was done.');
+                return;
+            }
+            if (pendingConfirmation) {
+                confirmationQueue.push(command);
+                return;
+            }
+            pendingConfirmation = command;
+            confirmReturnFocus = document.activeElement;
+            document.getElementById('confirmMessage').textContent =
+                command.message || `Run ${command.commandId || 'that command'}?`;
+            const status = document.getElementById('confirmStatus');
+            status.textContent = '';
+            status.className = 'confirm-status';
+            document.getElementById('confirmRunBtn').disabled = false;
+            document.getElementById('confirmCancelBtn').disabled = false;
+            const expiry = document.getElementById('confirmExpiry');
+            const expiresAt = command.expiresAt ? Date.parse(command.expiresAt) : NaN;
+            if (!Number.isNaN(expiresAt)) {
+                expiry.textContent = `This pop-up expires at ${new Date(expiresAt).toLocaleTimeString()}. If you don't press Confirm by then, nothing happens.`;
+                const msLeft = expiresAt - Date.now();
+                if (msLeft <= 0) {
+                    pendingConfirmation = null;
+                    addMessage('ai', 'That confirmation already expired, so nothing was done. Ask again if you still want it.');
+                    const next = confirmationQueue.shift();
+                    if (next) showConfirmation(next);
+                    return;
+                }
+                confirmExpiryTimer = setTimeout(() => {
+                    if (pendingConfirmation !== command) return;
+                    closeConfirmation();
+                    addMessage('ai', 'That confirmation expired, so nothing was done. Ask again if you still want it.');
+                }, Math.min(msLeft, 2147483647));
+            } else {
+                expiry.textContent = "If you don't press Confirm, nothing happens.";
+            }
+            if (typeof dialog.showModal === 'function') {
+                if (!dialog.open) dialog.showModal();
+            } else {
+                dialog.setAttribute('open', '');
+            }
+            // Focus Cancel first: pressing Enter/Space by reflex
+            // must never be the thing that runs a command.
+            document.getElementById('confirmCancelBtn').focus();
+        }
+
+        function closeConfirmation() {
+            if (confirmExpiryTimer) clearTimeout(confirmExpiryTimer);
+            confirmExpiryTimer = null;
+            pendingConfirmation = null;
+            const dialog = document.getElementById('confirmDialog');
+            if (dialog) {
+                if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+                else dialog.removeAttribute('open');
+            }
+            if (confirmReturnFocus && document.contains(confirmReturnFocus)) confirmReturnFocus.focus();
+            confirmReturnFocus = null;
+            const next = confirmationQueue.shift();
+            if (next) showConfirmation(next);
+        }
+
+        function cancelConfirmation() {
+            if (!pendingConfirmation) return;
+            closeConfirmation();
+            addMessage('ai', 'Cancelled — nothing was done.');
+        }
+
+        async function confirmPendingCommand() {
+            if (!pendingConfirmation) return;
+            const command = pendingConfirmation;
+            const runBtn = document.getElementById('confirmRunBtn');
+            const cancelBtn = document.getElementById('confirmCancelBtn');
+            const status = document.getElementById('confirmStatus');
+            runBtn.disabled = true;
+            cancelBtn.disabled = true;
+            status.textContent = 'Confirming…';
+            status.className = 'confirm-status';
+            try {
+                const data = await authedApi('/commands/confirm', {
+                    method: 'POST',
+                    body: JSON.stringify({ confirmationToken: command.confirmationToken, apiKey: authApiKey() })
+                });
+                closeConfirmation();
+                const message = data.message || (data.status === 'executed' ? 'Done.' : 'Confirmed.');
+                addMessage('ai', message);
+                speakReply(message);
+                handleClientAction(data.result || data);
+                void loadPermissions();
+            } catch (e) {
+                status.textContent = e.status === 401
+                    ? 'Confirming needs your API key — unlock it in the API Keys widget, then try again. Nothing was run.'
+                    : `Could not confirm: ${e.message}. Nothing was run — you can cancel and ask again.`;
+                status.className = 'confirm-status error';
+                runBtn.disabled = false;
+                cancelBtn.disabled = false;
+            }
+        }
+
+        // The dialog is static HTML above this script, so wire it
+        // once here (widget refreshes never rebuild it).
+        document.getElementById('confirmRunBtn').addEventListener('click', () => void confirmPendingCommand());
+        document.getElementById('confirmCancelBtn').addEventListener('click', cancelConfirmation);
+        document.getElementById('confirmDialog').addEventListener('cancel', (e) => {
+            // Esc = Cancel. The token is left to expire server-side.
+            e.preventDefault();
+            cancelConfirmation();
+        });
+
+        // --- Voice input (Web Speech API) + read-replies (TTS) ----
+        // Push-to-talk: click Talk, speak, click Stop (or pause and
+        // the browser ends it). Interim words show live; the final
+        // transcript goes through the exact same chat pipeline as
+        // typed text, tagged source:'voice', so permissions and
+        // confirmation behave identically.
+        let voiceRecognition = null;
+        let voiceListening = false;
+        let voiceFinalSent = false;
+        // Read-replies defaults OFF; only the on/off preference is
+        // persisted (never a secret).
+        let ttsEnabled = false;
+        try { ttsEnabled = localStorage.getItem('ai_os_tts_enabled') === '1'; } catch { /* storage unavailable */ }
+        let ttsSpeaking = false;
+
+        function speechRecognitionCtor() {
+            return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+        }
+
+        function setVoiceStatus(text, kind, root) {
+            // root is passed while wiring a not-yet-attached card.
+            const el = (root || document).querySelector('#voiceStatus');
+            if (!el) return;
+            el.textContent = text || '';
+            el.className = `voice-status${kind ? ` ${kind}` : ''}`;
+            schedulePackMasonry();
+        }
+
+        function syncVoiceUi(root) {
+            const scope = root || document;
+            const mic = scope.querySelector('#voiceMicBtn');
+            if (mic) {
+                mic.textContent = voiceListening ? '⏹ Stop listening' : '🎤 Talk';
+                mic.setAttribute('aria-pressed', voiceListening ? 'true' : 'false');
+                mic.setAttribute('aria-label', voiceListening ? 'Stop listening' : 'Talk to the AI with your voice');
+                mic.classList.toggle('listening', voiceListening);
+            }
+            const tts = scope.querySelector('#ttsToggleBtn');
+            if (tts) {
+                tts.textContent = !('speechSynthesis' in window)
+                    ? '🔊 Read replies: not supported here'
+                    : ttsEnabled ? '🔊 Read replies: On' : '🔊 Read replies: Off';
+                tts.setAttribute('aria-pressed', ttsEnabled ? 'true' : 'false');
+            }
+            const stop = scope.querySelector('#ttsStopBtn');
+            if (stop) stop.hidden = !ttsSpeaking;
+        }
+
+        function stopVoiceListening() {
+            if (voiceRecognition && voiceListening) {
+                try { voiceRecognition.stop(); } catch { /* already stopped */ }
+            }
+            voiceListening = false;
+            syncVoiceUi();
+        }
+
+        function voiceErrorMessage(error) {
+            switch (error) {
+                case 'not-allowed':
+                case 'service-not-allowed':
+                    return 'Microphone permission was denied. Allow microphone access in your browser site settings, then try again — or just type.';
+                case 'no-speech':
+                    return "I didn't hear anything. Try again a bit closer to the mic, or type instead.";
+                case 'network':
+                    return 'Voice recognition needs a network connection in this browser and it failed. Check your connection, or type instead.';
+                case 'audio-capture':
+                    return 'No microphone was found. Plug one in or check your browser mic settings — or just type.';
+                case 'language-not-supported':
+                    return 'Voice recognition does not support this language in your browser. You can type instead.';
+                case 'aborted':
+                    return 'Stopped listening.';
+                default:
+                    return `Voice input stopped (${error || 'unknown error'}). You can type instead.`;
+            }
+        }
+
+        function toggleVoiceListening() {
+            if (voiceListening) {
+                stopVoiceListening();
+                return;
+            }
+            const Ctor = speechRecognitionCtor();
+            if (!Ctor) return; // button is disabled in this state
+            const rec = new Ctor();
+            voiceRecognition = rec;
+            voiceFinalSent = false;
+            rec.lang = navigator.language || 'en-US';
+            rec.interimResults = true;
+            rec.continuous = false;
+            rec.maxAlternatives = 1;
+            rec.onresult = (event) => {
+                let interim = '';
+                let final = '';
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const transcript = event.results[i][0]?.transcript || '';
+                    if (event.results[i].isFinal) final += transcript;
+                    else interim += transcript;
+                }
+                const shown = (final || interim).trim();
+                const transcriptEl = document.getElementById('voiceTranscript');
+                if (transcriptEl) transcriptEl.textContent = shown ? `Heard: “${shown}”` : '';
+                const input = document.getElementById('userInput');
+                if (input && shown) input.value = shown;
+                schedulePackMasonry();
+                const text = final.trim();
+                if (text && !voiceFinalSent) {
+                    voiceFinalSent = true;
+                    if (input) input.value = '';
+                    void sendChatMessage(text, 'voice');
+                }
+            };
+            rec.onerror = (event) => {
+                voiceListening = false;
+                syncVoiceUi();
+                setVoiceStatus(voiceErrorMessage(event.error), event.error === 'aborted' ? '' : 'error');
+            };
+            rec.onend = () => {
+                voiceListening = false;
+                if (voiceRecognition === rec) voiceRecognition = null;
+                syncVoiceUi();
+                const status = document.getElementById('voiceStatus');
+                if (status && status.textContent.startsWith('Listening')) setVoiceStatus('');
+            };
+            try {
+                rec.start();
+                voiceListening = true;
+                setVoiceStatus('Listening… speak now, then press Stop listening (or just pause).');
+                syncVoiceUi();
+            } catch (e) {
+                voiceListening = false;
+                voiceRecognition = null;
+                syncVoiceUi();
+                setVoiceStatus(`Could not start listening: ${e.message}. You can type instead.`, 'error');
+            }
+        }
+
+        function stripForSpeech(text) {
+            return String(text || '')
+                .replace(/```[\s\S]*?```/g, ' code block. ')
+                .replace(/`([^`]*)`/g, '$1')
+                .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+                .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+                .replace(/https?:\/\/\S+/g, ' link ')
+                .replace(/[*_#>`~|]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 1000);
+        }
+
+        function speakReply(text) {
+            if (!ttsEnabled || !('speechSynthesis' in window)) return;
+            const clean = stripForSpeech(text);
+            if (!clean) return;
+            try {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(clean);
+                utterance.lang = navigator.language || 'en-US';
+                utterance.onend = () => { ttsSpeaking = false; syncVoiceUi(); };
+                utterance.onerror = () => { ttsSpeaking = false; syncVoiceUi(); };
+                ttsSpeaking = true;
+                syncVoiceUi();
+                window.speechSynthesis.speak(utterance);
+            } catch {
+                ttsSpeaking = false;
+                syncVoiceUi();
+            }
+        }
+
+        function stopSpeaking() {
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            ttsSpeaking = false;
+            syncVoiceUi();
+        }
+
+        function wireChatWidget(card) {
+            const send = card.querySelector('#sendBtn');
+            const input = card.querySelector('#userInput');
+            send.dataset.wired = '1';
+            input.dataset.wired = '1';
+            send.addEventListener('click', () => void sendChat());
+            input.addEventListener('keypress', (e) => { if (e.key === 'Enter') void sendChat(); });
+
+            const mic = card.querySelector('#voiceMicBtn');
+            if (!speechRecognitionCtor()) {
+                mic.disabled = true;
+                mic.title = 'Voice input is not supported in this browser';
+                setVoiceStatus('Voice input is not supported in this browser (try Chrome or Edge — Firefox, Safari and iOS may not support it). You can still type.', '', card);
+            } else {
+                mic.addEventListener('click', toggleVoiceListening);
+            }
+
+            const tts = card.querySelector('#ttsToggleBtn');
+            if (!('speechSynthesis' in window)) {
+                tts.disabled = true;
+                tts.title = 'Reading replies out loud is not supported in this browser';
+                tts.textContent = '🔊 Read replies: not supported here';
+            } else {
+                tts.addEventListener('click', () => {
+                    ttsEnabled = !ttsEnabled;
+                    try { localStorage.setItem('ai_os_tts_enabled', ttsEnabled ? '1' : '0'); } catch { /* preference only */ }
+                    if (!ttsEnabled) stopSpeaking();
+                    syncVoiceUi();
+                });
+            }
+            card.querySelector('#ttsStopBtn').addEventListener('click', stopSpeaking);
+            syncVoiceUi(card);
+        }
+
         function escapeHtml(s) {
             return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
@@ -1302,26 +2022,40 @@
             container.scrollTop = container.scrollHeight;
         }
 
-        async function sendChat() {
-            const input = document.getElementById('userInput');
-            if (!input) return;
-            const message = input.value.trim();
-            if (!message) return;
+        // One pipeline for typed and spoken messages: voice only
+        // changes the source tag, never the permissions. Note this
+        // function deliberately has no path to /commands/confirm —
+        // typing or saying "yes" cannot confirm a command.
+        async function sendChatMessage(message, source) {
+            const src = source === 'voice' ? 'voice' : 'chat';
             addMessage('user', message);
-            input.value = '';
             try {
-                const data = await api('/chat', { method: 'POST', headers, body: JSON.stringify({ message, apiKey: API_KEY }) });
-                addMessage('ai', data.response?.text || 'No response');
+                const data = await api('/chat', { method: 'POST', headers, body: JSON.stringify({ message, apiKey: API_KEY, source: src }) });
+                const text = data.response?.text || 'No response';
+                addMessage('ai', text);
+                speakReply(text);
                 if (data.response?.reason === 'cloud-auth-failed') {
                     addMessage('ai', `Note: the cloud provider (${data.response.cloudError?.provider || 'cloud'}) rejected the saved API key${data.response.cloudError?.status ? ` (HTTP ${data.response.cloudError.status})` : ''}, so that answer came from the local AI. Check or replace the key in the API Keys widget.`);
                 } else if (data.response?.reason === 'cloud-rate-limited') {
                     addMessage('ai', 'Note: the cloud free limit is hit right now, so that answer came from the local AI.');
                 }
                 if (data.response?.type === 'restyle' || data.response?.type === 'panel') await refresh();
+                handleCommandResult(data.response?.command, text);
+                return true;
             } catch (e) {
                 addMessage('ai', 'Sorry, I could not connect to the AI. Please check if the server is running.');
-                input.value = message; // don't lose the typed message
+                return false;
             }
+        }
+
+        async function sendChat() {
+            const input = document.getElementById('userInput');
+            if (!input) return;
+            const message = input.value.trim();
+            if (!message) return;
+            input.value = '';
+            const sent = await sendChatMessage(message, 'chat');
+            if (!sent) input.value = message; // don't lose the typed message
         }
 
         let statusPollTimer = null;
@@ -1360,7 +2094,8 @@
                     { id: 'apps', size: 'medium' },
                     { id: 'wifi', size: 'medium' },
                     { id: 'music', size: 'medium' },
-                    { id: 'apikeys', size: 'large' }
+                    { id: 'apikeys', size: 'large' },
+                    { id: 'permissions', size: 'large' }
                 ] };
                 widgetDefs = {};
                 renderWidgets();
@@ -1370,6 +2105,7 @@
             void loadWiFiStatus().then(schedulePackMasonry);
             void loadMusic().then(schedulePackMasonry);
             void loadApiKeys().then(schedulePackMasonry);
+            void loadPermissions().then(schedulePackMasonry);
             tickClock();
             wireStaticButtons();
         }

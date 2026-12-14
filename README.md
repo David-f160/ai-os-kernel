@@ -48,7 +48,8 @@ AI is honestly labelled "Demo AI (mock)" — it never fakes being real.
 | Music player (your own files) | ✅ Works from ~/Music |
 | Bootable USB/ISO | ✅ Built + QEMU-booted BIOS & UEFI; ⚠️ real hardware untested — see BOOT.md |
 | Graphical desktop on booted image | ❌ Not yet — text console + web dashboard |
-| Voice, system command execution | ❌ Not wired in, on purpose |
+| Voice AI (talk + spoken replies) | ✅ Push-to-talk in chat; needs Chrome/Edge for speech recognition — Firefox/Safari/iOS limits stated in the UI |
+| AI command permissions | ✅ Allowlisted commands only, per-category toggles in the Permissions widget; power off by default, consequential actions ask first |
 
 Free-tier honesty: OpenRouter's free cap is per account and shared
 across its free models, so rotation routes around a saturated model
@@ -91,6 +92,8 @@ the dashboard address for your phone or another computer:
 - 🖥️ **Hardware Detection** - Detects CPU, RAM, GPU, and more
 - 🌐 **Local API Server** - RESTful API for controlling the AI OS
 - 🎨 **AI-Powered Personalization** - Tell the AI to make your computer exactly how you want it
+- 🎤 **Voice AI** - Push-to-talk button in AI Chat (Web Speech API; Chrome/Edge), live transcript, optional spoken replies (off by default). Voice goes through the exact same pipeline as typed chat — no extra privileges. Your browser may send audio to its maker's speech service; AI OS stores no audio
+- 🛡️ **Command Permissions** - The AI can actually do things — open apps, control music, scan WiFi, lock the screen — but only from a fixed allowlist, only in categories you leave on, and consequential actions ask first with a confirm button. Power (shutdown/restart/sleep) is off by default. Every command is audit-logged locally. See [docs/PERMISSIONS.md](docs/PERMISSIONS.md)
 
 ## Architecture
 
@@ -548,10 +551,28 @@ curl -X POST http://localhost:3000/api/preset/apply \
 - **creative** - Art and design studio (GIMP, Krita, Blender)
 - **productivity** - Work-focused setup with email, calendar
 
-### Voice Commands (not wired up yet)
-A voice-controller module exists in `src/voice/`, but it is not connected to the kernel or dashboard yet — voice control does not work today. Typed requests like these work in AI Chat:
-- "Make it dark"
-- "Put my games on the front screen"
+### Voice AI + command permissions
+
+Click **🎤 Talk** in AI Chat and speak — or type, same pipeline either
+way. Requests like these map to allowlisted commands:
+
+- "Make it dark" / "Put my games on the front screen" (dashboard)
+- "Play music" / "Pause the music" (media)
+- "What WiFi networks are there?" (network scan)
+- "Open calculator" / "Lock my screen" (system actions — asks first)
+- "Shut down my computer" (power — **off by default**; enable it in
+  the Permissions widget, and it still asks first, button only)
+
+Rules that always apply: only fixed allowlisted commands can run
+(never arbitrary shell/binary/path, never anything the AI model
+invents), each category can be toggled in the **Permissions**
+widget, consequential actions need a confirm-button tap (saying
+"yes" never confirms), and every execution is written to a local
+audit log. Full model: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+
+Speech recognition needs Chrome or Edge; Firefox/Safari/iOS get an
+honest unsupported message. Spoken replies are off by default —
+toggle **Read replies** in the chat widget.
 
 ### Customize desktop directly
 ```bash
@@ -587,6 +608,10 @@ All endpoints are available at `http://localhost:3000/api/`
 | DELETE | /api/keys/:id | Remove an API key |
 | POST | /api/keys/:id/test | Test an API key |
 | GET | /api/providers | Get available providers and models |
+| GET | /api/permissions | Command permission categories, allowlisted commands, recent activity (auth) |
+| POST | /api/permissions | Toggle a permission category (auth) |
+| POST | /api/commands/execute | Run an allowlisted command if its category is on (auth; may return confirmation-required) |
+| POST | /api/commands/confirm | Confirm a pending consequential command with its single-use token (auth) |
 | POST | /api/preset/apply | Apply a preset configuration |
 | POST | /api/desktop/customize | Customize desktop layout directly |
 
@@ -624,8 +649,8 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 ## Development Roadmap
 
 - [x] Web-based UI dashboard
-- [ ] Voice command support (module exists, not wired into kernel/dashboard yet)
-- [ ] System command execution (hardened module exists in `src/execution/`, deliberately not wired into the server/chat yet — see the warning header in that file)
+- [x] Voice AI (push-to-talk + optional spoken replies; Chrome/Edge speech recognition)
+- [x] AI command permissions (fixed allowlist, category toggles, confirm-first consequential actions, audit log — see docs/PERMISSIONS.md)
 - [x] **Bootable USB/ISO creation (bare metal boot)**
 - [ ] Docker containerization
 - [x] Local AI inference engine (Ollama-backed, with mock fallback)

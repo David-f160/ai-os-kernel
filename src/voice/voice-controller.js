@@ -1,7 +1,18 @@
 /**
- * Voice Controller Module
+ * DEPRECATED / UNWIRED — do not use.
  *
- * Handles voice recognition and speech synthesis for AI OS
+ * This early keyword-guessing module was never connected to the
+ * kernel or dashboard, and its fake intent detection (substring
+ * matches like "play" -> gaming preset, with invented configs)
+ * must NOT be wired into real commands. Voice now works through
+ * the real pipeline: the dashboard transcribes speech and sends
+ * the transcript to POST /api/chat with source:'voice', where
+ * src/commands/intent.js maps the user's words deterministically
+ * to the permission-gated allowlist in src/commands/registry.js.
+ *
+ * Kept only as history until a cleanup removes it; nothing
+ * imports it (verified 2026-12-14: no references in src/, tests/
+ * or scripts/).
  */
 
 import { hardwareInfo } from '../hardware/detector.js';

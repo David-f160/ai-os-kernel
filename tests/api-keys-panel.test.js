@@ -27,10 +27,11 @@ import { isCloudCompatibleProvider } from '../src/ai/cloud.js';
 const FAKE_KEY = 'sk-test-fake-key-1234567890';
 
 describe('API Keys widget registration + panel markup', () => {
-  it('is a registered widget, last in the default layout, removable/re-addable', () => {
+  it('is a registered widget, second-last in the default layout (Permissions last), removable/re-addable', () => {
     assert.ok(WIDGETS.apikeys, 'apikeys widget registered');
     assert.deepEqual(validateLayout(defaultLayout()), []);
-    assert.equal(defaultLayout().widgets.at(-1).id, 'apikeys');
+    assert.equal(defaultLayout().widgets.at(-2).id, 'apikeys');
+    assert.equal(defaultLayout().widgets.at(-1).id, 'permissions');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-os-apikeys-layout-'));
     const manager = new LayoutManager({ filePath: join(dir, 'layout.json') });
     manager.removeWidget('apikeys');
@@ -54,7 +55,7 @@ describe('API Keys widget registration + panel markup', () => {
     // is in-memory only — no localStorage write anywhere in the
     // keys widget code.
     assert.match(html, /keyInput\.value = '';/);
-    const keysCode = html.slice(html.indexOf('--- API Keys widget'), html.indexOf('function escapeHtml'));
+    const keysCode = html.slice(html.indexOf('--- API Keys widget'), html.indexOf('--- WiFi widget'));
     assert.doesNotMatch(keysCode, /localStorage\./);
     // Rendered provider/model strings go through textContent.
     assert.match(keysCode, /title\.textContent = k\.provider/);
