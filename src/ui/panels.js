@@ -14,7 +14,7 @@
  * resized, or removed like any other widget.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WIDGETS } from './layout.js';
 import { BUILTIN_THEMES } from './themes.js';
@@ -23,6 +23,15 @@ import { configsDir, writeJsonAtomic } from '../core/config-paths.js';
 export const PANEL_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const BUTTON_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const MAX_BUTTONS = 8;
+
+// Resource caps. A valid panel (max 8 bounded buttons) is a few KB,
+// so these are generous for real use and only stop runaway/abusive
+// stores (chat can create panels, so the count cap matters). Loading
+// a directory already over the count cap still loads what is there
+// (nothing is deleted); only creating a NEW panel is refused.
+export const MAX_PANELS = 50;
+export const MAX_PANEL_FILE_BYTES = 64 * 1024;
+export const MAX_PANEL_FILES_SCANNED = 500;
 
 export const LAYOUT_PRESETS = ['games-first', 'minimal'];
 export const AI_MODES = ['local', 'hybrid', 'cloud'];
@@ -292,10 +301,30 @@ export class PanelManager {
       this._loaded = true;
       return this.listPanels();
     }
-    for (const file of readdirSync(this.panelsDir)) {
-      if (!file.endsWith('.json')) continue;
+    let files;
+    try {
+      files = readdirSync(this.panelsDir);
+    } catch (error) {
+      console.warn(`[Panels] Could not list panel files: ${error.message}`);
+      this._loaded = true;
+      return this.listPanels();
+    }
+    // Sorted so which files load is stable when the scan cap bites.
+    files = files.filter((f) => f.endsWith('.json')).sort();
+    if (files.length > MAX_PANEL_FILES_SCANNED) {
+      console.warn(`[Panels] ${files.length} panel files found — only scanning the first ${MAX_PANEL_FILES_SCANNED}`);
+      files = files.slice(0, MAX_PANEL_FILES_SCANNED);
+    }
+    for (const file of files) {
       try {
-        const panel = JSON.parse(readFileSync(join(this.panelsDir, file), 'utf8'));
+        const path = join(this.panelsDir, file);
+        const stat = statSync(path);
+        if (!stat.isFile()) continue;
+        if (stat.size > MAX_PANEL_FILE_BYTES) {
+          console.warn(`[Panels] Ignoring oversized panel file ${file} (${stat.size} bytes, max ${MAX_PANEL_FILE_BYTES})`);
+          continue;
+        }
+        const panel = JSON.parse(readFileSync(path, 'utf8'));
         const errors = validatePanel(panel);
         if (errors.length > 0) {
           console.warn(`[Panels] Ignoring invalid panel file ${file}: ${errors.join('; ')}`);
@@ -331,6 +360,12 @@ export class PanelManager {
     }
     if (this._panels.has(panel.id)) {
       throw new Error(`A panel with id '${panel.id}' already exists`);
+    }
+    if (this._panels.size >= MAX_PANELS) {
+      throw new Error(`Panel limit reached (max ${MAX_PANELS} panels) — delete a panel to add another`);
+    }
+    if (Buffer.byteLength(JSON.stringify(panel, null, 2), 'utf8') > MAX_PANEL_FILE_BYTES) {
+      throw new Error(`Panel is too large (max ${MAX_PANEL_FILE_BYTES / 1024} KB)`);
     }
     mkdirSync(this.panelsDir, { recursive: true });
     const stored = structuredClone(panel);

@@ -387,3 +387,23 @@ Common errors:
 - `400` - Invalid request parameters
 - `500` - Internal server error
 - `503` - Service unavailable (AI not loaded)
+- `429` - Rate limited (see below); body includes `retryAfterSeconds` and a `Retry-After` header
+
+## Rate Limiting
+
+The local API rate-limits per client address (in-memory, fixed 60-second
+windows) so a runaway script or a guessing attack cannot hammer key
+management or burn cloud free-tier quota: sensitive key endpoints
+20/min, chat 30/min, other mutations 120/min, dashboard reads
+1200/min. Twenty wrong credentials in 5 minutes temporarily blocks
+mutations and key-list reads (plain dashboard reads stay up; a missing
+key never counts). Tune or disable via environment variables:
+`AI_OS_RATE_LIMIT=off`, `AI_OS_RATE_LIMIT_WINDOW_MS`,
+`AI_OS_RATE_LIMIT_SENSITIVE_MAX`, `AI_OS_RATE_LIMIT_CHAT_MAX`,
+`AI_OS_RATE_LIMIT_MUTATION_MAX`, `AI_OS_RATE_LIMIT_READ_MAX`,
+`AI_OS_RATE_LIMIT_AUTH_FAIL_MAX`, `AI_OS_RATE_LIMIT_AUTH_FAIL_WINDOW_MS`
+(a bucket max of `0` disables that bucket).
+
+Resource caps: at most 50 custom themes, 50 panels, 50 vault keys,
+20 layout widgets, and 16,000 characters per chat message. Existing
+over-cap files are loaded, never deleted; only new creates are refused.

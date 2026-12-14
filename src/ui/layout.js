@@ -8,7 +8,7 @@
  * "Reset to default" restores the shipped default layout.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { configsDir, writeJsonAtomic } from '../core/config-paths.js';
 
@@ -24,6 +24,11 @@ export const WIDGETS = {
 };
 
 export const WIDGET_SIZES = ['small', 'medium', 'large', 'wide'];
+
+export const MAX_WIDGETS = 20;
+// A valid layout (max 20 widgets) is ~1 KB; this only stops a
+// runaway/corrupt file from being parsed whole on every boot.
+export const MAX_LAYOUT_FILE_BYTES = 256 * 1024;
 
 export function defaultLayout() {
   return {
@@ -53,7 +58,7 @@ export function validateLayout(layout) {
   }
   if (!Array.isArray(layout.widgets)) return ['layout.widgets must be an array'];
   if (layout.widgets.length === 0) errors.push('layout.widgets must not be empty (at least one widget)');
-  if (layout.widgets.length > 20) errors.push('layout.widgets must have at most 20 widgets');
+  if (layout.widgets.length > MAX_WIDGETS) errors.push(`layout.widgets must have at most ${MAX_WIDGETS} widgets`);
   const seen = new Set();
   for (const [index, widget] of layout.widgets.entries()) {
     if (!widget || typeof widget !== 'object') {
@@ -92,6 +97,12 @@ export class LayoutManager {
       return this.layout;
     }
     try {
+      if (statSync(this.filePath).size > MAX_LAYOUT_FILE_BYTES) {
+        console.warn(`[Layout] Saved layout is oversized (max ${MAX_LAYOUT_FILE_BYTES} bytes) — using default`);
+        this.layout = defaultLayout();
+        this._loaded = true;
+        return this.layout;
+      }
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
       const errors = validateLayout(parsed);
       if (errors.length > 0) {
@@ -104,7 +115,7 @@ export class LayoutManager {
           if (!WIDGET_SIZES.includes(w.size)) return false;
           seen.add(w.id);
           return true;
-        });
+        }).slice(0, MAX_WIDGETS); // salvage must honour the cap too
         console.warn(`[Layout] Saved layout had problems (${errors.join('; ')}) — kept ${widgets.length} valid widget(s)`);
         this.layout = widgets.length ? { version: 1, widgets } : defaultLayout();
       } else {
@@ -130,6 +141,9 @@ export class LayoutManager {
       const error = new Error(`Invalid layout: ${errors.join('; ')}`);
       error.details = errors;
       throw error;
+    }
+    if (Buffer.byteLength(JSON.stringify(layout, null, 2), 'utf8') > MAX_LAYOUT_FILE_BYTES) {
+      throw new Error(`Layout is too large (max ${MAX_LAYOUT_FILE_BYTES / 1024} KB)`);
     }
     writeJsonAtomic(this.filePath, layout);
     this.layout = structuredClone(layout);

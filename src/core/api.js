@@ -10,7 +10,7 @@
 
 import express from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { configsDir, writeJsonAtomic } from './config-paths.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -33,6 +33,51 @@ function secretEquals(a, b) {
   return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
+/**
+ * Rate limits (per remote address, fixed window, in-memory).
+ *
+ * This is a loopback-first local OS, so limits are sized for one
+ * person at a dashboard, not a public API: key management and chat
+ * are strict (they guard credentials and spend cloud/local-model
+ * quota), other mutations are moderate, and dashboard reads are
+ * generous so polling/refresh bursts never break normal use.
+ * Failed auth is counted separately: after `authFailMax` failures
+ * in `authFailWindowMs`, state-changing requests (and key-list
+ * reads, the other key-guessing oracle) get 429 until the window
+ * resets — plain dashboard reads stay up. A successful auth clears
+ * the failure count, so the owner's own typos don't lock them out.
+ *
+ * Overrides (read once per initAPI call):
+ *   AI_OS_RATE_LIMIT=off                 disable all rate limiting
+ *   AI_OS_RATE_LIMIT_WINDOW_MS           window for the buckets below
+ *   AI_OS_RATE_LIMIT_SENSITIVE_MAX       POST /api/key, /api/keys*
+ *   AI_OS_RATE_LIMIT_CHAT_MAX            POST /api/chat
+ *   AI_OS_RATE_LIMIT_MUTATION_MAX        other mutations + game/wifi scans
+ *   AI_OS_RATE_LIMIT_READ_MAX            other GETs
+ *   AI_OS_RATE_LIMIT_AUTH_FAIL_MAX       failed-auth lockout threshold
+ *   AI_OS_RATE_LIMIT_AUTH_FAIL_WINDOW_MS failed-auth window
+ * A bucket max of 0 disables that bucket.
+ */
+export const RATE_LIMIT_DEFAULTS = {
+  windowMs: 60_000,
+  sensitiveMax: 20,
+  chatMax: 30,
+  mutationMax: 120,
+  readMax: 1200,
+  authFailMax: 20,
+  authFailWindowMs: 5 * 60_000
+};
+
+/** Generous chat cap: long pastes work, quota-burning blobs don't. */
+export const MAX_CHAT_MESSAGE_CHARS = 16_000;
+
+function envNonNegativeInt(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
 export function initAPI(app, systemState) {
   app.disable('x-powered-by');
   // DNS-rebinding guard: a website whose domain rebinds to 127.0.0.1
@@ -48,6 +93,97 @@ export function initAPI(app, systemState) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });
+
+  // Rate limiting — see RATE_LIMIT_DEFAULTS. State is per initAPI
+  // call (the kernel calls it once); static dashboard files are
+  // exempt, only /api/ traffic is counted.
+  const rateLimitOff = /^(off|0|false|disabled)$/i.test(process.env.AI_OS_RATE_LIMIT || '');
+  const rl = {
+    windowMs: Math.max(1, envNonNegativeInt('AI_OS_RATE_LIMIT_WINDOW_MS', RATE_LIMIT_DEFAULTS.windowMs)),
+    sensitiveMax: envNonNegativeInt('AI_OS_RATE_LIMIT_SENSITIVE_MAX', RATE_LIMIT_DEFAULTS.sensitiveMax),
+    chatMax: envNonNegativeInt('AI_OS_RATE_LIMIT_CHAT_MAX', RATE_LIMIT_DEFAULTS.chatMax),
+    mutationMax: envNonNegativeInt('AI_OS_RATE_LIMIT_MUTATION_MAX', RATE_LIMIT_DEFAULTS.mutationMax),
+    readMax: envNonNegativeInt('AI_OS_RATE_LIMIT_READ_MAX', RATE_LIMIT_DEFAULTS.readMax),
+    authFailMax: envNonNegativeInt('AI_OS_RATE_LIMIT_AUTH_FAIL_MAX', RATE_LIMIT_DEFAULTS.authFailMax),
+    authFailWindowMs: Math.max(1, envNonNegativeInt('AI_OS_RATE_LIMIT_AUTH_FAIL_WINDOW_MS', RATE_LIMIT_DEFAULTS.authFailWindowMs))
+  };
+  const buckets = new Map();
+  function clientKey(req) {
+    return String(req.socket?.remoteAddress || req.ip || 'unknown').replace(/^::ffff:/, '');
+  }
+  // Count one hit; returns retry-after seconds when over the limit.
+  function bucketHit(name, ip, max, windowMs) {
+    if (rateLimitOff || max === 0) return 0;
+    const now = Date.now();
+    const key = `${name}:${ip}`;
+    let entry = buckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      buckets.set(key, entry);
+      // Bound memory if many distinct addresses show up (LAN mode).
+      if (buckets.size > 4096) {
+        for (const [k, v] of buckets) if (v.resetAt <= now) buckets.delete(k);
+      }
+    }
+    entry.count += 1;
+    return entry.count > max ? Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) : 0;
+  }
+  // Retry-after seconds if this bucket is already at its limit.
+  function bucketPeek(name, ip, max) {
+    if (rateLimitOff || max === 0) return 0;
+    const entry = buckets.get(`${name}:${ip}`);
+    if (!entry) return 0;
+    const now = Date.now();
+    if (entry.resetAt <= now) {
+      buckets.delete(`${name}:${ip}`);
+      return 0;
+    }
+    return entry.count >= max ? Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) : 0;
+  }
+  function recordAuthFailure(req) {
+    bucketHit('auth-fail', clientKey(req), rl.authFailMax, rl.authFailWindowMs);
+  }
+  function clearAuthFailures(req) {
+    buckets.delete(`auth-fail:${clientKey(req)}`);
+  }
+  function send429(res, retryAfterSeconds) {
+    res.setHeader('Retry-After', String(retryAfterSeconds));
+    return res.status(429).json({
+      error: `Too many requests — try again in ${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'}`,
+      retryAfterSeconds
+    });
+  }
+  app.use((req, res, next) => {
+    if (rateLimitOff || !req.path.startsWith('/api/')) return next();
+    const ip = clientKey(req);
+    const isRead = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
+    const isKeyPath = req.path === '/api/key' || req.path === '/api/keys' ||
+      req.path.startsWith('/api/keys/') || req.path === '/api/providers';
+    // Failed-auth lockout: blocks mutations and key-list reads (the
+    // key-guessing oracles) but leaves dashboard polling reads up.
+    if (!isRead || isKeyPath) {
+      const retry = bucketPeek('auth-fail', ip, rl.authFailMax);
+      if (retry) return send429(res, retry);
+    }
+    let bucket;
+    let max;
+    if (isKeyPath && !isRead) {
+      bucket = 'sensitive'; max = rl.sensitiveMax;
+    } else if (req.path === '/api/chat' && req.method === 'POST') {
+      bucket = 'chat'; max = rl.chatMax;
+    } else if (isRead && !isKeyPath && req.path !== '/api/games' && req.path !== '/api/wifi/scan') {
+      bucket = 'read'; max = rl.readMax;
+    } else {
+      // Other mutations, key-list reads (the dashboard loads them on
+      // refresh, so they can't be as strict as key writes), and the
+      // filesystem-scanning GETs.
+      bucket = 'mutation'; max = rl.mutationMax;
+    }
+    const retry = bucketHit(bucket, ip, max, rl.windowMs);
+    if (retry) return send429(res, retry);
+    return next();
+  });
+
   app.use(express.json({ limit: '256kb' }));
   // Body-parser failures (malformed JSON, oversized payload) must be
   // clean JSON errors — never Express's HTML stack-trace page, which
@@ -81,8 +217,11 @@ export function initAPI(app, systemState) {
     try { writeJsonAtomic(setupFlagPath, { completedAt: new Date().toISOString() }); } catch { /* best effort */ }
   }
   function singleKeyHash() {
-    try { return JSON.parse(readFileSync(singleKeyHashPath, 'utf8'))?.sha256 || null; }
-    catch { return null; }
+    try {
+      // Read on auth checks — never parse an unbounded file per request.
+      if (statSync(singleKeyHashPath).size > 4096) return null;
+      return JSON.parse(readFileSync(singleKeyHashPath, 'utf8'))?.sha256 || null;
+    } catch { return null; }
   }
   function matchesSingleKey(presented) {
     if (typeof presented !== 'string' || !presented) return false;
@@ -174,8 +313,8 @@ export function initAPI(app, systemState) {
   app.post('/api/wifi/connect', validateApiKey, async (req, res) => {
     const { ssid } = req.body || {};
 
-    if (!ssid) {
-      return res.status(400).json({ error: 'SSID is required' });
+    if (typeof ssid !== 'string' || !ssid || ssid.length > 64) {
+      return res.status(400).json({ error: 'SSID is required (max 64 chars)' });
     }
 
     return res.status(501).json({
@@ -221,6 +360,9 @@ export function initAPI(app, systemState) {
 
     if (!apiKey) {
       if ((await hasAnyKey()) || setupCompleted()) {
+        // No credential presented is not a guess — don't count it
+        // toward the failed-auth lockout (a dashboard that simply
+        // hasn't had a key typed in yet must not lock itself out).
         return res.status(401).json({ error: 'API key required' });
       }
       return next();
@@ -238,6 +380,7 @@ export function initAPI(app, systemState) {
     // fall through to the multi-key check instead of rejecting outright,
     // so a valid multi-key still works when a single key is also set.
     if (!keyId && matchesSingleKey(apiKey)) {
+      clearAuthFailures(req);
       return next();
     }
 
@@ -246,17 +389,20 @@ export function initAPI(app, systemState) {
       const keys = await systemState.keyManager.getAllKeys();
       const validKey = keys.find(k => k.id === keyId && secretEquals(k.key, apiKey) && k.enabled);
       if (validKey) {
+        clearAuthFailures(req);
         return next();
       }
       // A key with no keyId matches any enabled key with that value
       if (!keyId) {
         const anyMatch = keys.find(k => secretEquals(k.key, apiKey) && k.enabled);
         if (anyMatch) {
+          clearAuthFailures(req);
           return next();
         }
       }
     }
 
+    recordAuthFailure(req);
     return res.status(401).json({ error: 'Invalid API key' });
   }
 
@@ -280,6 +426,16 @@ export function initAPI(app, systemState) {
     // A message is required — never call .toLowerCase() on undefined.
     if (typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'message is required' });
+    }
+    if (message.length > MAX_CHAT_MESSAGE_CHARS) {
+      return res.status(400).json({
+        error: `message is too long (max ${MAX_CHAT_MESSAGE_CHARS} characters)`
+      });
+    }
+    if (context !== undefined && JSON.stringify(context)?.length > MAX_CHAT_MESSAGE_CHARS) {
+      return res.status(400).json({
+        error: `context is too large (max ${MAX_CHAT_MESSAGE_CHARS} characters)`
+      });
     }
 
     // Get the AI engine — the hybrid engine decides cloud vs local.
@@ -310,7 +466,22 @@ export function initAPI(app, systemState) {
             }
           });
         }
-        const created = panelManager.createPanel(panel);
+        let created;
+        try {
+          created = panelManager.createPanel(panel);
+        } catch (error) {
+          // e.g. the panel count cap — say so in chat, don't 500.
+          return res.json({
+            response: {
+              text: `I could not make that panel: ${error.message}`,
+              type: 'panel',
+              applied: false,
+              backend: 'local',
+              mode: aiModel?.getInfo?.().mode || 'hybrid',
+              scrubbed: false
+            }
+          });
+        }
         try { layoutManager.addPanelWidget(created.id); } catch { /* already on screen */ }
         const buttonList = created.buttons.map((b) => b.label).join(', ');
         return res.json({
@@ -467,14 +638,15 @@ export function initAPI(app, systemState) {
   // Direct desktop customization
   app.post('/api/desktop/customize', validateApiKey, async (req, res) => {
     const { layout, apps, wallpaper } = req.body || {};
-    if (layout !== undefined && typeof layout !== 'string') {
-      return res.status(400).json({ error: 'layout must be a string' });
+    if (layout !== undefined && (typeof layout !== 'string' || layout.length > 500)) {
+      return res.status(400).json({ error: 'layout must be a string (max 500 chars)' });
     }
-    if (apps !== undefined && (!Array.isArray(apps) || apps.some((a) => typeof a !== 'string'))) {
-      return res.status(400).json({ error: 'apps must be an array of strings' });
+    if (apps !== undefined && (!Array.isArray(apps) || apps.length > 100 ||
+        apps.some((a) => typeof a !== 'string' || a.length > 200))) {
+      return res.status(400).json({ error: 'apps must be an array of at most 100 strings (max 200 chars each)' });
     }
-    if (wallpaper !== undefined && typeof wallpaper !== 'string') {
-      return res.status(400).json({ error: 'wallpaper must be a string' });
+    if (wallpaper !== undefined && (typeof wallpaper !== 'string' || wallpaper.length > 500)) {
+      return res.status(400).json({ error: 'wallpaper must be a string (max 500 chars)' });
     }
     try {
       const result = await personalize(
@@ -676,10 +848,12 @@ export function initAPI(app, systemState) {
         proven = keys.some(k => secretEquals(k.key, presented) && k.enabled);
       }
       if (!proven) {
+        if (presented) recordAuthFailure(req);
         return res.status(401).json({ error: 'Current API key required to change the key' });
       }
     }
-    if (typeof apiKey === 'string' && apiKey.length > 10) {
+    if (typeof apiKey === 'string' && apiKey.length > 10 && apiKey.length <= 512) {
+      clearAuthFailures(req);
       systemState.apiKey = apiKey;
       try {
         writeJsonAtomic(singleKeyHashPath, { sha256: createHash('sha256').update(apiKey).digest('hex') });
@@ -724,11 +898,14 @@ export function initAPI(app, systemState) {
     if (!provider || !Object.keys(PROVIDERS).includes(provider)) {
       return res.status(400).json({ error: 'Invalid provider', providers: Object.keys(PROVIDERS) });
     }
-    if (typeof key !== 'string' || key.length < 10) {
-      return res.status(400).json({ error: 'Invalid API key: key must be a string of at least 10 characters' });
+    if (typeof key !== 'string' || key.length < 10 || key.length > 512) {
+      return res.status(400).json({ error: 'Invalid API key: key must be a string of 10-512 characters' });
     }
-    if (typeof apiUrl !== 'string' || !apiUrl.trim()) {
-      return res.status(400).json({ error: 'apiUrl is required' });
+    if (typeof apiUrl !== 'string' || !apiUrl.trim() || apiUrl.length > 2048) {
+      return res.status(400).json({ error: 'apiUrl is required (max 2048 chars)' });
+    }
+    if (model !== undefined && (typeof model !== 'string' || model.length > 200)) {
+      return res.status(400).json({ error: 'model must be a string (max 200 chars)' });
     }
     try {
       new URL(apiUrl);

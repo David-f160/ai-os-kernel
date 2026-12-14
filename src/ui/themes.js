@@ -13,11 +13,20 @@
  * theme here is named after any console or company.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { configsDir, writeJsonAtomic } from '../core/config-paths.js';
 
 export const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+// Resource caps. A valid theme is ~1 KB of bounded fields, so these
+// are generous for real use and only stop runaway/abusive stores.
+// Loading a directory that is already over the count cap still loads
+// what is there (nothing is deleted); only importing a NEW theme is
+// refused. Re-importing an existing id (updating it) always works.
+export const MAX_CUSTOM_THEMES = 50;
+export const MAX_THEME_FILE_BYTES = 64 * 1024;
+export const MAX_THEME_FILES_SCANNED = 500;
 
 // A widget's tile shape on the front screen.
 const TILE_SHAPES = ['rounded', 'square', 'pill'];
@@ -158,7 +167,9 @@ export class ThemeManager {
 
   _loadPersistedThemeId() {
     try {
-      const parsed = JSON.parse(readFileSync(join(this.baseDir, 'theme.json'), 'utf8'));
+      const path = join(this.baseDir, 'theme.json');
+      if (statSync(path).size > MAX_THEME_FILE_BYTES) return null;
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
       return typeof parsed?.currentId === 'string' ? parsed.currentId : null;
     } catch {
       return null;
@@ -170,10 +181,22 @@ export class ThemeManager {
     if (!existsSync(this.themesDir)) return;
     let files;
     try { files = readdirSync(this.themesDir); } catch { return; }
+    // Sorted so which files load is stable when the scan cap bites.
+    files = files.filter((f) => f.endsWith('.json')).sort();
+    if (files.length > MAX_THEME_FILES_SCANNED) {
+      console.warn(`[Themes] ${files.length} theme files found — only scanning the first ${MAX_THEME_FILES_SCANNED}`);
+      files = files.slice(0, MAX_THEME_FILES_SCANNED);
+    }
     for (const file of files) {
-      if (!file.endsWith('.json')) continue;
       try {
-        const theme = JSON.parse(readFileSync(join(this.themesDir, file), 'utf8'));
+        const path = join(this.themesDir, file);
+        const stat = statSync(path);
+        if (!stat.isFile()) continue;
+        if (stat.size > MAX_THEME_FILE_BYTES) {
+          console.warn(`[Themes] Ignoring oversized theme file ${file} (${stat.size} bytes, max ${MAX_THEME_FILE_BYTES})`);
+          continue;
+        }
+        const theme = JSON.parse(readFileSync(path, 'utf8'));
         const errors = validateTheme(theme);
         if (errors.length > 0) {
           console.warn(`[Themes] Ignoring invalid theme file ${file}: ${errors.join('; ')}`);
@@ -229,6 +252,17 @@ export class ThemeManager {
     }
     if (BUILTIN_THEMES.some((b) => b.id === theme.id)) {
       throw new Error(`Theme id '${theme.id}' is a built-in theme and cannot be overwritten`);
+    }
+    if (Buffer.byteLength(JSON.stringify(theme, null, 2), 'utf8') > MAX_THEME_FILE_BYTES) {
+      throw new Error(`Theme is too large (max ${MAX_THEME_FILE_BYTES / 1024} KB)`);
+    }
+    // Count what is actually on disk, not just this process's cache.
+    this.loadUserThemes();
+    if (!this._userThemes.has(theme.id) && this._userThemes.size >= MAX_CUSTOM_THEMES) {
+      throw new Error(
+        `Theme limit reached (max ${MAX_CUSTOM_THEMES} custom themes) — ` +
+        'delete a theme file from configs/themes to add another'
+      );
     }
     mkdirSync(this.themesDir, { recursive: true });
     const path = join(this.themesDir, `${theme.id}.json`);

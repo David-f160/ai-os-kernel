@@ -18,6 +18,10 @@ const KEY_DERIVATION_ITERATIONS = 100000;
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
+// Resource cap: a personal vault never needs more keys than this, and
+// an unbounded vault makes every auth check decrypt more entries.
+export const MAX_VAULT_KEYS = 50;
+
 // API Key providers with their endpoints and model mappings
 export const PROVIDERS = {
   openai: {
@@ -304,6 +308,9 @@ export class KeyManager {
       : Number(keyData.priority);
     if (!Number.isFinite(priority)) {
       throw new Error('priority must be a number');
+    }
+    if (this.keys.length >= MAX_VAULT_KEYS) {
+      throw new Error(`Key vault is full (${MAX_VAULT_KEYS} keys max) — remove a key before adding another`);
     }
 
     const keyEntry = {
