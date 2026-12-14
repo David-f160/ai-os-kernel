@@ -1,72 +1,40 @@
 #!/usr/bin/env node
-
 /**
- * Build script for AI OS Kernel
+ * Plain copy build: src/ + configs/default.json -> dist/.
+ * (Not the bootable-image build — that is `npm run build:usb`.)
+ *
+ * The old version crashed immediately (existsSync/execSync were used
+ * but never imported), "minified" JS with regexes that corrupt string
+ * literals (e.g. stripping // inside URLs), wrote into build/ — the
+ * boot builder's work directory — and claimed output in dist/ while
+ * dist/ stayed empty. It also copied all of configs/, which can hold
+ * keys.enc / .master.key / the user's layout; only the shipped
+ * default.json is copied now.
  */
+import { mkdirSync, readdirSync, statSync, copyFileSync, existsSync, rmSync } from 'fs';
+import { join, resolve, dirname } from 'path';
+import { fileURLToPath } from 'url';
 
-import { mkdirSync, readdirSync, statSync, readFileSync, writeFileSync, copyFileSync } from 'fs';
-import { join, extname } from 'path';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const distDir = join(ROOT, 'dist');
 
-const srcDir = './src';
-const buildDir = './build';
-const distDir = './dist';
-
-console.log('🔨 Building AI OS Kernel...');
-console.log('=============================\n');
-
-// Create build directories
-mkdirSync(buildDir, { recursive: true });
-mkdirSync(distDir, { recursive: true });
-
-function copyFiles(src, dest) {
-  const entries = readdirSync(src);
-
-  entries.forEach(entry => {
-    const srcPath = join(src, entry);
-    const destPath = join(dest, entry);
-    const stat = statSync(srcPath);
-
-    if (stat.isDirectory()) {
-      mkdirSync(destPath, { recursive: true });
-      copyFiles(srcPath, destPath);
-    } else if (extname(entry) === '.js') {
-      // Minify JS for production (simple minification)
-      const content = readFileSync(srcPath, 'utf8');
-      const minified = content
-        .replace(/\/\*\*[\s\S]*?\*\//g, '') // Remove comments
-        .replace(/\/\/.*/g, '') // Remove single-line comments
-        .replace(/\s+/g, ' ') // Normalize whitespace
-        .replace(/\s*([{};:,=])/g, '$1') // Remove space before punctuation
-        .replace(/([{};:,=])\s*/g, '$1'); // Remove space after punctuation
-
-      writeFileSync(destPath, minified);
-      console.log(`   Built: ${entry}`);
-    } else {
-      copyFileSync(srcPath, destPath);
-    }
-  });
-}
-
-// Build the project
-copyFiles(srcDir, buildDir);
-
-// Copy configs
-if (existsSync('./configs')) {
-  execSync('cp -r ./configs ./build/');
-}
-
-console.log('\n✅ Build complete!');
-console.log(`   Output: ${distDir}/`);
-
-// Helper function (using simple check)
-function existsSync(path) {
-  try {
-    statSync(path);
-    return true;
-  } catch {
-    return false;
+function copyTree(src, dest) {
+  mkdirSync(dest, { recursive: true });
+  let n = 0;
+  for (const entry of readdirSync(src)) {
+    if (entry === 'node_modules') continue;
+    const s = join(src, entry), d = join(dest, entry);
+    if (statSync(s).isDirectory()) n += copyTree(s, d);
+    else { copyFileSync(s, d); n++; }
   }
+  return n;
 }
 
-// Import execSync for copy
-import { execSync } from 'child_process';
+rmSync(distDir, { recursive: true, force: true });
+const files = copyTree(join(ROOT, 'src'), join(distDir, 'src'));
+mkdirSync(join(distDir, 'configs'), { recursive: true });
+if (existsSync(join(ROOT, 'configs', 'default.json'))) {
+  copyFileSync(join(ROOT, 'configs', 'default.json'), join(distDir, 'configs', 'default.json'));
+}
+copyFileSync(join(ROOT, 'package.json'), join(distDir, 'package.json'));
+console.log(`Build complete: ${files} source files copied to dist/ (run: cd dist && npm install --omit=dev && npm start)`);

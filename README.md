@@ -300,43 +300,58 @@ curl http://localhost:3000/api/ai/status
   `backend`, `mode` and `scrubbed` (whether the prompt was redacted
   before sending).
 
-## 🚀 Create Bootable USB/ISO (Bare Metal Boot)
+## 🚀 Create Bootable USB/ISO (boot for real from USB)
 
-**This creates a REAL bootable operating system** that runs without any host OS!
+This builds a real bootable image — Alpine Linux + Limine + Node +
+this app, auto-starting at boot. Booting it gives you a text console
+on the PC (tty1 auto-logs in as root; change the password on first
+boot) and the dashboard over the network at `http://<pc-ip>:3000/`
+from another device. There is no graphical desktop on the booted
+image yet, AI answers are labelled mock until you add an API key or
+Ollama, and real hardware is untested by us (QEMU BIOS + UEFI boot is
+verified; Secure Boot must be off). Full honest detail, limits, and
+step-by-step flashing instructions are in [BOOT.md](BOOT.md).
 
-### Linux/macOS/WSL2 (requires root/sudo)
+### Windows (requires WSL2 with Ubuntu)
+
+```powershell
+npm run build:usb:windows
+```
+
+### Linux/macOS (requires root/sudo for the chroot mounts)
+
 ```bash
 npm run build:usb
 ```
 
-### Windows (requires WSL2 with Ubuntu)
-```bash
-npm run build:usb:windows
-```
+This creates in `output/` (gitignored — images are never committed):
 
-This creates:
-- `output/ai-os-kernel.iso` - Bootable ISO (VirtualBox, VMware, DVD)
-- `output/ai-os-kernel.img` - Raw USB disk image
+- `ai-os-kernel.img` — raw USB disk image (~2 GB); flash this to a
+  2 GB+ stick with balenaEtcher, or Rufus in **DD Image mode**.
+  ⚠️ Flashing wipes the stick.
+- `ai-os-kernel.iso` — bootable ISO (~1.4 GB) for VirtualBox/VMware/
+  QEMU/DVD. Changes on the ISO are lost on reboot; the USB image
+  persists.
+- `ai-os-kernel.root-password.txt` — this image's random root
+  password (also printed once at the end of the build). Keep private,
+  never commit. There is no shared default password and no API keys
+  are baked into the image.
 
 ### Write to USB
-```bash
-# Linux/macOS (sudo required)
-sudo ./scripts/write-usb.sh /dev/sdX
 
-# Windows (PowerShell as Administrator)
-.\scripts\write-usb.ps1 -Device X:
+balenaEtcher or Rufus DD mode is recommended (see BOOT.md). Fallbacks:
+`sudo ./scripts/write-usb.sh /dev/sdX` on Linux/macOS, or
+`.\scripts\write-usb.ps1 -Device E:` in admin PowerShell with your
+stick's real drive letter. Both refuse system disks and ask for `YES`.
+
+### Test in VM first (optional)
+
+```bash
+qemu-system-x86_64 -cdrom output/ai-os-kernel.iso -m 2G -netdev user,id=n0,hostfwd=tcp::3000-:3000 -device e1000,netdev=n0
+qemu-system-x86_64 -drive file=output/ai-os-kernel.img,format=raw -m 2G -netdev user,id=n0,hostfwd=tcp::3000-:3000 -device e1000,netdev=n0
 ```
 
-### Test in VM
-```bash
-# Quick test with ISO
-qemu-system-x86_64 -cdrom output/ai-os-kernel.iso -m 2G
-
-# With USB image (persistence)
-qemu-system-x86_64 -drive file=output/ai-os-kernel.img,format=raw -m 2G
-```
-
-See [BOOT.md](BOOT.md) for detailed documentation on the boot system.
+Then open http://localhost:3000/ on the host.
 
 ## Usage
 

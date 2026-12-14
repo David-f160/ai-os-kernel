@@ -1,9 +1,16 @@
 # AI OS Kernel - Write to USB (Run as Administrator)
+# -Device accepts a drive letter (E: or E) or a disk number (2).
+# The old version matched the argument against Get-Disk DevicePath
+# (a \\.\PHYSICALDRIVE-style path), so the documented "-Device X:"
+# could never find a disk. Default image is where the builder puts
+# it: output\ai-os-kernel.img next to this script's folder.
+# NOTE: balenaEtcher or Rufus (DD mode) is the recommended way to
+# flash — see BOOT.md. This script is the no-extra-software fallback.
 param(
     [Parameter(Mandatory=$true)]
     [string]$Device,
 
-    [string]$Image = "ai-os-kernel.img"
+    [string]$Image = (Join-Path $PSScriptRoot "..\output\ai-os-kernel.img")
 )
 
 Write-Host "AI OS Kernel - USB Writer" -ForegroundColor Cyan
@@ -15,11 +22,23 @@ if (-not (Test-Path $Image)) {
     exit 1
 }
 
-$disk = Get-Disk | Where-Object { $_.DevicePath -like "*$Device*" }
+$disk = $null
+if ($Device -match '^[A-Za-z]:?$') {
+    $letter = $Device.TrimEnd(':').ToUpper()
+    $partition = Get-Partition -DriveLetter $letter -ErrorAction SilentlyContinue
+    if ($partition) { $disk = Get-Disk -Number $partition.DiskNumber }
+} elseif ($Device -match '^\d+$') {
+    $disk = Get-Disk -Number ([int]$Device) -ErrorAction SilentlyContinue
+}
 if (-not $disk) {
-    Write-Error "Device not found: $Device"
+    Write-Error "Device not found: $Device (use a drive letter like E: or a disk number)"
     Write-Host "Available disks:" -ForegroundColor Yellow
-    Get-Disk | Format-Table Number, FriendlyName, Size, DevicePath
+    Get-Disk | Format-Table Number, FriendlyName, Size, BusType
+    exit 1
+}
+$imageBytes = (Get-Item $Image).Length
+if ($imageBytes -gt $disk.Size) {
+    Write-Error "Image is $imageBytes bytes but disk $($disk.Number) is only $($disk.Size) bytes. Use a bigger USB stick."
     exit 1
 }
 

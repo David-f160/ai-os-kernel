@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync, copyFileSync, readFileSync, existsSync, rmSync, statSync, chmodSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { join, resolve, dirname } from 'path';
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import https from 'https';
 
@@ -289,7 +289,14 @@ async function bundleAIOS(apkBin) {
 
   // Copy source
   await runCommand(`cp -r "${join(PROJECT_ROOT, 'src')}" "${appDir}/"`);
-  await runCommand(`cp -r "${join(PROJECT_ROOT, 'configs')}" "${appDir}/" 2>/dev/null || true`);
+  // Only the shipped default config goes into the image. Copying all
+  // of configs/ (the old code) would bake the builder's own
+  // configs/keys.enc, configs/.master.key, saved layout and custom
+  // panels into an image meant to be flashed/shared.
+  await ensureDir(join(appDir, 'configs'));
+  if (existsSync(join(PROJECT_ROOT, 'configs', 'default.json'))) {
+    copyFileSync(join(PROJECT_ROOT, 'configs', 'default.json'), join(appDir, 'configs', 'default.json'));
+  }
 
   // Create production package.json
   const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8'));
@@ -329,6 +336,13 @@ async function bundleAIOS(apkBin) {
 export PATH="/usr/bin:/usr/sbin:/bin:/sbin:\$PATH"
 export HOME="/root"
 export NODE_ENV="production"
+# Appliance image: the dashboard must be reachable from another
+# device on the LAN (the booted PC has no browser/GUI), so bind all
+# interfaces. The kernel default is loopback-only because first-run
+# key endpoints are open until an API key is set — on this image that
+# means: boot it only on a network you trust, and set your API key /
+# root password promptly on first boot (see BOOT.md).
+export AI_OS_HOST="0.0.0.0"
 
 # Load the per-image secrets generated at build time
 # (/etc/ai-os/secrets.env, root-only). Without these the kernel exits.
@@ -376,7 +390,8 @@ command="/opt/ai-os-kernel/start.sh"
 command_background="yes"
 pidfile="/run/ai-os-kernel.pid"
 depend() {
-    # No "need net": the app binds 0.0.0.0 and works without a network
+    # No "need net": the app binds 0.0.0.0 (AI_OS_HOST in start.sh)
+    # and works without a network
     # (Ollama is an optional backend with a mock fallback), so a hard
     # net dependency only blocks booting. The old "need net" made
     # OpenRC refuse to start ai-os-kernel whenever the "networking"
@@ -441,7 +456,7 @@ async function configureSystem(rootfs) {
   // host. The old code ran chroot chpasswd, which needs the shadow
   // package and a working /dev inside the chroot.
   try {
-    const hash = execSync(`openssl passwd -6 ${BUILD_ROOT_PASSWORD}`, { encoding: 'utf8' }).trim();
+    const hash = execSync('openssl passwd -6 -stdin', { encoding: 'utf8', input: BUILD_ROOT_PASSWORD }).trim();
     const shadowPath = join(rootfs, 'etc', 'shadow');
     const shadow = readFileSync(shadowPath, 'utf8')
       .split('\n')
@@ -667,6 +682,7 @@ async function createISO() {
   const limineFiles = ['BOOTX64.EFI', 'BOOTIA32.EFI', 'limine-uefi-cd.bin', 'limine-bios.sys', 'limine-bios-cd.bin'];
   for (const file of limineFiles) {
     const src = join(limineDir, file);
+    if (!existsSync(src)) throw new Error(`Limine file missing: ${file} — ISO would not boot, aborting`);
     if (existsSync(src)) {
       if (file.endsWith('.EFI')) {
         copyFileSync(src, join(isoRoot, 'EFI', 'BOOT', file));
@@ -770,15 +786,21 @@ async function createUSBImage() {
     await runCommand(`mount "${bootPart}" "${mntBoot}"`);
     await runCommand(`mount "${rootPart}" "${mntRoot}"`);
 
-    // Copy boot files
-    await runCommand(`cp -r "${rootfs}/boot"/* "${mntBoot}/"`);
+    // Copy boot files under /boot/ on the ESP: limine.conf loads
+    // boot():/boot/vmlinuz-lts. Copying boot/* to the ESP root (the
+    // old code) put the kernel at /vmlinuz-lts, so Limine on the
+    // loop-built USB image could not find it. (The loop-free path
+    // already created ::/boot/ via mcopy -s.)
+    await runCommand(`mkdir -p "${mntBoot}/boot"`);
+    await runCommand(`cp -r "${rootfs}/boot"/* "${mntBoot}/boot/"`);
     // UEFI boot needs /EFI/BOOT/BOOTX64.EFI on the ESP — the old code
     // only put Limine files on the USB boot partition, so UEFI boot
     // from USB could not work.
     await runCommand(`mkdir -p "${mntBoot}/EFI/BOOT"`);
     for (const efi of ['BOOTX64.EFI', 'BOOTIA32.EFI']) {
       const src = join(limineDir, efi);
-      if (existsSync(src)) copyFileSync(src, join(mntBoot, 'EFI', 'BOOT', efi));
+      if (!existsSync(src)) throw new Error(`Limine EFI file missing: ${efi} — USB image would not UEFI-boot, aborting`);
+      copyFileSync(src, join(mntBoot, 'EFI', 'BOOT', efi));
     }
     await runCommand(`mkdir -p "${mntBoot}/limine"`);
     for (const file of ['BOOTX64.EFI', 'BOOTIA32.EFI', 'limine-bios.sys', 'limine-bios-cd.bin']) {
@@ -827,7 +849,8 @@ async function createUSBImageLoopFree({ rootfs, limineDir, imgPath, imgSizeMB })
   await runCommand(`mmd -i "${bootImg}" ::/limine ::/EFI ::/EFI/BOOT`);
   for (const file of ['BOOTX64.EFI', 'BOOTIA32.EFI', 'limine-bios.sys', 'limine-bios-cd.bin']) {
     const src = join(limineDir, file);
-    if (existsSync(src)) await runCommand(`mcopy -i "${bootImg}" "${src}" "::/${file.endsWith('.EFI') ? 'EFI/BOOT/' : 'limine/'}${file}"`);
+    if (!existsSync(src)) throw new Error(`Limine file missing: ${file} — USB image would not boot, aborting`);
+    await runCommand(`mcopy -i "${bootImg}" "${src}" "::/${file.endsWith('.EFI') ? 'EFI/BOOT/' : 'limine/'}${file}"`);
   }
   // Write the USB limine.conf (same content as the loop path writes)
   const tmpCfg = join(BUILD_DIR, 'limine-usb.conf');
@@ -874,6 +897,19 @@ async function createWriterScripts() {
   console.log('  ✅ Writer scripts ready (scripts/write-usb.sh, scripts/write-usb.ps1)');
 }
 
+// Fail fast, BEFORE cleanBuild() wipes output/ or anything downloads:
+// a missing host tool used to surface only deep into the build (e.g.
+// xorriso missing was discovered after ~10 minutes of package work,
+// with the previous good image already deleted).
+function checkHostTools() {
+  const tools = ['tar', 'make', 'gcc', 'openssl', 'npm', 'xorriso', 'sgdisk', 'mkfs.vfat', 'mkfs.ext4', 'mcopy', 'mmd', 'dd', 'du', 'chown'];
+  const missing = tools.filter(t => spawnSync('sh', ['-c', `command -v ${t}`], { stdio: 'ignore' }).status !== 0);
+  if (missing.length) {
+    throw new Error(`Missing build tools: ${missing.join(', ')}\n` +
+      '  Debian/Ubuntu/WSL2: sudo apt-get install -y xorriso gdisk dosfstools e2fsprogs mtools gcc make openssl nodejs npm\n' +
+      '  (mkfs.vfat=dosfstools, mkfs.ext4=e2fsprogs, sgdisk=gdisk, mcopy/mmd=mtools)');
+  }
+}
 async function main() {
   console.log('╔══════════════════════════════════════════════════════════╗');
   console.log('║     AI OS Kernel - Simple Bootable Builder              ║');
@@ -885,6 +921,7 @@ async function main() {
     // One random root password per image (24 hex chars). Generated
     // up front so configureSystem() can set it, printed once and
     // saved next to the image at the end of a successful build.
+    checkHostTools();
     BUILD_ROOT_PASSWORD = randomBytes(12).toString('hex');
     await cleanBuild();
     const apkBin = await downloadDependencies();
@@ -920,7 +957,7 @@ async function main() {
     console.log(`   • ${CONFIG.isoName}       - Bootable ISO (CD/DVD/VirtualBox/VMware)`);
     console.log(`   • ${CONFIG.usbImageName}  - Raw USB disk image (dd to USB)`);
     console.log(`\n📝 To write to USB:`);
-    console.log(`   Windows (Admin PowerShell): .\\scripts\\write-usb.ps1 -Device X:`);
+    console.log(`   Windows: flash output\\${CONFIG.usbImageName} with balenaEtcher, or Rufus in DD mode (see BOOT.md)`);
     console.log(`   Linux/macOS: sudo ./scripts/write-usb.sh /dev/sdX`);
     console.log(`\n💡 Test in VM: qemu-system-x86_64 -cdrom output/${CONFIG.isoName} -m 2G`);
     console.log(`\n⏱️  Build time: ${elapsed}s`);

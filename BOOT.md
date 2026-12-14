@@ -1,448 +1,256 @@
-# AI OS Boot System
+# AI OS Boot System — build it, flash it, boot it
 
-**Booting the AI Operating System with full system access and privacy protection**
+AI OS can boot for real from a USB stick, like an actual OS: the image
+is Alpine Linux + the Limine bootloader + Node.js + this app, with the
+app auto-starting as a service at boot. This page is the honest
+version of what that means, what was verified, and what is not done.
+
+**What you get when it boots:** a text console on the PC itself (tty1
+auto-logs in as root — see the warning below) and the AI OS dashboard
+served over the network on port 3000. There is **no graphical desktop
+on the booted image yet** — the dashboard is a web page you open from
+another device (phone/laptop) on the same network, or check with
+`curl` on the console. Real hardware has **not** been tested by us —
+only in QEMU (below). Only you can test it on your actual PC.
 
 ## Boot image secrets (read this first)
 
-Every image the builder creates generates **fresh random** `AI_OS_MASTER_KEY` and
-`AI_OS_ENCRYPTION_KEY` values at build time and stores them root-only at
-`/etc/ai-os/secrets.env` inside the image. The kernel's `start.sh` sources
-that file, so the AI OS starts without you typing keys at boot. There is
-**no hard-coded default key** anywhere in the image.
+Every image the builder creates generates **fresh random**
+`AI_OS_MASTER_KEY` / `AI_OS_ENCRYPTION_KEY` values at build time,
+stored root-only at `/etc/ai-os/secrets.env` inside the image. There
+is **no hard-coded default key or password** anywhere in the image,
+and no real API keys are baked in — you add your own keys after
+booting, through the dashboard's API Keys panel.
 
-- To see the keys on a booted system (as root): `cat /etc/ai-os/secrets.env`
-- To rotate them: edit that file as root, restart the `ai-os-kernel`
-  service, and **re-add any API keys** — keys encrypted under the old
-  master key cannot be decrypted (same as on a normal install).
-- The console root password for a built image is **random per image**:
-  the builder generates it at build time, prints it once at the end
-  of the build, and saves it (mode 0600) to
-  `output/ai-os-kernel.root-password.txt` next to the image — that file
-  is never committed. There is no shared default password. tty1 still
-  auto-logs in as root, so change the password on first boot with
-  `passwd` and disable the auto-login in `/etc/inittab` before putting
-  the image on a network you do not fully trust.
+- The console root password is **random per image**: printed once at
+  the end of the build and saved (mode 0600) to
+  `output/ai-os-kernel.root-password.txt` next to the image. That
+  file is gitignored — never commit or share it.
+- **tty1 auto-logs in as root with no password prompt.** That is a
+  deliberate convenience for a first boot on your own machine, and it
+  means anyone with physical access to the booted PC is root. On
+  first boot run `passwd` to set your own password, and remove the
+  `-n -l /bin/sh` flags from the tty1 line in `/etc/inittab` to get a
+  normal login prompt before using it on a network you don't trust.
+  Note `sshd` is also enabled; the random root password is what
+  protects it until you change it.
+- To rotate the app secrets on a booted system: edit
+  `/etc/ai-os/secrets.env` as root, restart the `ai-os-kernel`
+  service, and re-add any API keys (keys encrypted under the old
+  master key cannot be decrypted).
 
-## Verified boot (2026-12-04, QEMU)
+## Verified boot (QEMU)
 
-The ISO and the USB image were both built with `npm run build:usb` and
-booted in QEMU — this is no longer "should work", it was watched booting:
+The ISO and USB image were built with `npm run build:usb` and booted
+in QEMU on 2026-12-04, and re-built and re-booted on 2026-12-14
+(BIOS and UEFI — see the build notes in the repo history):
 
-- ISO (`output/ai-os-kernel.iso`, ~1.4 GB): Limine 12.11.3 menu → Linux
-  6.6.142-0-lts → OpenRC 0.54 → `ai-os-kernel` service started →
-  `GET /api/health` returns `{"status":"healthy", ...}` and
-  `GET /api/ai/status` reports the mock backend (`llama3.2:1b`) because
-  Ollama is not running inside the VM. First boot takes about 2 minutes
-  on a 1 GB VM; on a real PC it is faster.
-- USB image (`output/ai-os-kernel.img`, 2 GB): GPT with a 100 MB EFI
-  partition, a 1.9 GB ext4 root, and a BIOS boot partition; it boots
-  the same way when attached as a hard disk (dd it to a USB stick).
-- The image needs a **2 GB or larger USB stick**. Boot it with Secure
-  Boot **off** (the kernel is not signed) in either BIOS or UEFI mode.
-- The API listens on port **3000** on all interfaces. From another
-  machine on the same network: `curl http://<ip>:3000/api/health`.
-  Find the IP on the console with `ip addr`.
-- Without Ollama installed the AI answers are mock replies labelled
-  as mock. For real answers, install Ollama inside the booted system
-  or point `OLLAMA_HOST` at a machine running it, then pull a model
-  (see the main README's Ollama section).
+- Limine menu → Linux (Alpine LTS kernel) → OpenRC → `ai-os-kernel`
+  service starts → `GET /api/health` returns `{"status":"healthy",...}`
+  and the dashboard is served at `http://<ip>:3000/`.
+- Without Ollama or a cloud key configured, AI answers are **mock
+  replies, labelled as mock** in the dashboard/API. For real answers,
+  add a free cloud key in the API Keys panel, or point `OLLAMA_HOST`
+  at a machine running Ollama with a model pulled.
+- First boot in a VM takes a minute or two. The USB image needs a
+  **2 GB or larger stick** (the image itself is about 2 GB; the exact
+  size is printed at the end of your build).
+- Boot with **Secure Boot off** (the kernel is not signed), in either
+  BIOS or UEFI mode. Both are in the image.
 
-## USB writer safety
+That QEMU verification is real, but it is not the same as your PC:
+real WiFi cards, GPUs, and firmware quirks are untested. If it
+doesn't boot on your hardware, that is new information, not a
+surprise the docs hid from you.
 
-`scripts/write-usb.sh` refuses to write to the disk the system booted
-from, refuses non-removable disks unless you pass `--force`, and refuses
-devices mounted as system filesystems. `scripts/write-usb.ps1` refuses
-boot/system disks and non-USB/SD bus types (with a confirm). Both still
-ask you to type `YES`, and both will erase the whole target disk — always
-double-check the device name first. Never copy API keys or credentials
-onto the USB in plaintext; the kernel's secrets live only in
-`/etc/ai-os/secrets.env` inside the booted system.
+## David: exact steps on Windows
 
-## Architecture
+### 1. Build the image (needs WSL2)
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    PRIVACY AI LAYER                     │
-│  ┌───────────────────────────────────────────────────┐  │
-│  │  Security Rules  |  Threat Detection  |  Audit   │  │
-│  │                 |                   |  Logging  │  │
-│  └───────────────────────────────────────────────────┘  │
-├─────────────────────────────────────────────────────────┤
-│                    AI OS KERNEL                        │
-│  ┌─────────────┐  ┌─────────────┐  ┌───────────────┐  │
-│  │  Boot       │  │  AI Loader  │  │  Hardware     │  │
-│  │  Manager    │  │             │  │  Detector     │  │
-│  └─────────────┘  └─────────────┘  └───────────────┘  │
-│  ┌─────────────┐  ┌─────────────┐  ┌───────────────┐  │
-│  │  Command    │  │  Network    │  │  Personalizer │  │
-│  │  Executor   │  │  Manager    │  │               │  │
-│  └─────────────┘  └─────────────┘  └───────────────┘  │
-├─────────────────────────────────────────────────────────┤
-│               BARE METAL ENVIRONMENT                   │
-│  Direct hardware access, minimal OS requirements         │
-└─────────────────────────────────────────────────────────┘
-```
+One-time setup if you don't have WSL2: PowerShell as Administrator →
+`wsl --install` → restart → open Ubuntu once and create your Linux
+user.
 
-## Boot Methods
+Then, in the project folder on Windows:
 
-### Method 1: USB/DVD Boot (REAL - Creates actual bootable media)
-Create a bootable USB with AI OS:
-
-```bash
-# Linux/macOS/WSL2 (requires root/sudo)
-npm run build:usb
-
-# Windows (requires WSL2)
+```powershell
 npm run build:usb:windows
 ```
 
-This creates:
-- `output/ai-os-kernel.iso` - Bootable ISO for VirtualBox, VMware, or burning to DVD
-- `output/ai-os-kernel.img` - Raw disk image for writing to USB
+That installs the build tools inside WSL2 (it will ask for your WSL
+sudo password), then runs the same builder Linux uses. It downloads
+Alpine Linux and packages, so give it several minutes and an internet
+connection. When it finishes you will have, in the project's
+`output\` folder:
 
-**Write to USB:**
-```bash
-# Linux/macOS (run as root)
-sudo ./scripts/write-usb.sh /dev/sdX
+| File | What it is |
+|---|---|
+| `ai-os-kernel.img` | Raw USB disk image, ~2 GB — **this is what you flash** |
+| `ai-os-kernel.iso` | Bootable ISO, ~1.4 GB — for VirtualBox/VMware/QEMU or DVD |
+| `ai-os-kernel.root-password.txt` | This image's random root password — keep it private |
 
-# Windows (PowerShell as Administrator)
-.\scripts\write-usb.ps1 -Device X:
+The exact sizes are printed at the end of the build. If the build
+fails, the error says which tool is missing; on Ubuntu/WSL2 the fix
+is `sudo apt-get install -y xorriso gdisk dosfstools e2fsprogs mtools gcc make openssl nodejs npm`.
+
+On Linux/macOS the build is just `npm run build:usb` (needs root for
+the chroot mounts: `sudo npm run build:usb` if it complains).
+
+### 2. Flash it to a USB stick — ⚠️ the stick gets wiped
+
+Use a stick you don't need the contents of: **everything on it is
+erased**, and afterwards Windows will say the stick needs formatting
+(don't — it now contains Linux partitions Windows can't read).
+
+**balenaEtcher (easiest):** install from balena.io/etcher → *Flash
+from file* → pick `output\ai-os-kernel.img` → *Select target* → pick
+your USB stick (double-check the size/name so it's not another
+drive) → *Flash*. Ignore any Windows "format this drive" popups.
+
+**Rufus:** install from rufus.ie → Device: your USB stick → Boot
+selection: `output\ai-os-kernel.img` → when Rufus asks, choose
+**DD Image mode** (not ISO mode) → START → OK to the wipe warning.
+
+Fallback without extra software, PowerShell as Administrator, with
+your stick's actual drive letter (check in File Explorer first):
+
+```powershell
+.\scripts\write-usb.ps1 -Device E:
 ```
 
-### Method 2: Network Boot (PXE) - *Planned*
-Enable network boot for enterprise deployment:
+It refuses boot/system disks and asks you to type `YES`. On
+Linux/macOS: `sudo ./scripts/write-usb.sh /dev/sdX` (replace `sdX`
+with your stick — `lsblk` shows which; it refuses the disk you
+booted from and non-removable disks).
 
-```bash
-# TODO: Implement PXE server
-npm run start-tftp
-npm run start-pxe-server
+### 3. Boot your PC from it
+
+1. Plug the stick in, restart, and open the boot menu (often F12,
+   F11, F8, or Esc — it flashes on screen at startup; on many ASUS
+   boards it's F8).
+2. Pick the USB stick (the UEFI entry if both are listed).
+3. If it goes straight to Windows or errors about Secure Boot, enter
+   BIOS setup (often Del or F2), turn **Secure Boot off**, and try
+   again. Your Windows install is not touched — AI OS runs entirely
+   from the stick, and removing the stick and rebooting returns you
+   to Windows exactly as before.
+4. Expect: Limine menu (5-second countdown) → Linux boot text →
+   OpenRC service lines → a root shell prompt on tty1 (auto-login,
+   no password). Give it a minute or two on first boot.
+
+### 4. Reach the dashboard
+
+The dashboard is at **`http://<the-PC's-IP>:3000/`** from another
+device on the same network (phone or laptop browser). Find the IP on
+the booted console:
+
+```sh
+ip addr        # look for inet 192.168.x.x on eth0 / wlan0
+curl http://localhost:3000/api/health   # confirms the service is up
 ```
 
-### Method 3: Direct Kernel Boot - *Development Only*
-Run AI OS on top of existing OS (not bare metal):
+The service binds all interfaces on the booted image (that is how
+you reach the dashboard from your phone), and first-run key
+endpoints are open until you set an API key — so first boot only on
+your home network, and set the key and root password promptly.
+Wired ethernet should come up by DHCP automatically. WiFi joining
+from the console is **not verified on real hardware** — NetworkManager
+and iwd are in the image, but if WiFi doesn't connect, plug in a
+cable for the first test and treat WiFi as an open item. Then, on
+first boot: run `passwd`, and add your API key in the dashboard's
+API Keys panel if you want real (non-mock) AI answers.
 
-```bash
-npm start
-# Access at http://localhost:3000
+Changes you make on the USB image (password, keys, layout) persist
+on the stick. The ISO is different: it boots with a temporary overlay,
+so changes are **lost on reboot** — the ISO is for trying it in a VM.
+
+## Known limits (honest list)
+
+- **Real hardware untested by us.** QEMU BIOS + UEFI boot is verified;
+  your PC's firmware, WiFi card, and GPU are not. Secure Boot must be
+  off.
+- **No desktop/GUI on the booted image.** Console + web dashboard
+  only. The dashboard needs another device's browser (or `curl`).
+- **AI answers are mock** until you add a cloud API key or run Ollama
+  somewhere reachable. No keys are included in the image.
+- **tty1 root auto-login + sshd enabled** (see secrets section).
+  Change the password on first boot; don't leave it on an untrusted
+  network as-is.
+- **WiFi on real hardware unverified**; wired DHCP is the tested path
+  (in QEMU). The dashboard's WiFi widget does not join networks for
+  you on the booted image yet.
+- The image is ~2 GB and does not auto-expand to fill a bigger stick;
+  the extra space is unused for now.
+- This is Alpine Linux + Node + this app — a real bootable system,
+  but not a from-scratch kernel, and not a Windows replacement. It
+  doesn't install to your hard drive; it runs from the stick.
+
+## How the build works (short version)
+
+One builder: `scripts/build-bootable-simple.js` (`npm run build:usb`;
+on Windows `npm run build:usb:windows` runs it inside WSL2). The
+other `create-bootable-usb*` / `build-usb.js` files are thin aliases
+that delegate to it — there used to be several drifting copies of the
+build, and the copies are how unbootable images happened.
+
+1. Downloads Alpine 3.20 minirootfs + Limine 12.11.3 (cached in
+   `downloads/`, size-checked so a truncated download is re-fetched).
+2. Installs packages into the rootfs from the build host with
+   apk-tools-static: OpenRC + alpine-base, Node.js (Alpine's musl
+   build — the nodejs.org tarball cannot run on musl), linux-lts,
+   firmware, NetworkManager/iwd, sshd.
+3. Copies `src/` + `configs/default.json` only (never your
+   `configs/keys.enc`, master key, layout, or panels) to
+   `/opt/ai-os-kernel`, installs production deps, generates the
+   per-image secrets and random root password, writes the OpenRC
+   service (no `need net` — the app binds all interfaces and works
+   offline with the mock backend) and runlevel links.
+4. Builds the initramfs (with the overlay module the ISO needs).
+5. ISO: full rootfs on the ISO (label `AI_OS_KERNEL`), booted with
+   `overlaytmpfs=yes` for a writable temporary overlay; Limine BIOS +
+   UEFI El Torito entries via xorriso.
+6. USB image: GPT with 100 MB FAT32 ESP (`AI-OS-BOOT`, Limine +
+   kernel + initramfs under `/boot/`, `EFI/BOOT/BOOTX64.EFI`), ext4
+   root (`AI-OS-ROOT`), and a BIOS boot partition for Limine's BIOS
+   install. Built loop-free (mtools + `mkfs.ext4 -d`) when loop
+   devices aren't available, e.g. in containers/WSL2.
+7. Verifies both outputs exist and are plausibly sized before
+   printing BUILD COMPLETE, then prints the root password once.
+
+Partition layout of the USB image:
+
 ```
-
-## System Access Levels
-
-The AI OS dynamically adjusts system access based on hardware:
-
-| Hardware Score | Access Level | Capabilities |
-|----------------|--------------|--------------|
-| 100-150 | **FULL ACCESS** (100%) | Raw disk, kernel drivers, registry, services |
-| 70-99 | **HIGH ACCESS** (85%) | Processes, network, most system files |
-| 40-69 | **MEDIUM ACCESS** (60%) | User files, limited system access |
-| <40 | **RESTRICTED** (40%) | Basic functionality, privacy protected |
-
-## Privacy AI Security
-
-### How Privacy AI Protects Your System
-
-1. **Real-time File Monitoring**
-   - Every file access checked against privacy rules
-   - Unauthorized access blocked automatically
-   - Detailed audit logs maintained
-
-2. **Network Intrusion Detection**
-   - All connections monitored
-   - Suspicious patterns detected by AI
-   - Unauthorized external connections blocked
-
-3. **Process Behavior Analysis**
-   - Running processes analyzed for malicious patterns
-   - Known malware signatures detected
-   - Behavioral heuristics for zero-day threats
-
-4. **System Integrity Protection**
-   - Registry changes monitored
-   - Critical system files protected
-   - Unauthorized modifications blocked
-
-### Privacy AI Modes
-
-| Mode | Description | When to Use |
-|------|-------------|-------------|
-| `basic` | Essential privacy protection | Standard daily use |
-| `enhanced` | Balanced security & usability | Recommended default |
-| `paranoid` | Maximum protection | High-risk environments |
-
-## Getting Started
-
-### 1. Verify Hardware
-```bash
-# Check if your system can boot AI OS
-npm run check-compatibility
-```
-
-### 2. Create Bootable Media
-```bash
-# Create bootable USB (Linux/macOS)
-sudo ./scripts/create-usb.sh /dev/sdX
-
-# Create bootable USB (Windows - PowerShell as Admin)
-.\scripts\create-usb.ps1 -Device Z:
-```
-
-### 3. Configure Security
-```bash
-# Set your preferred security level
-npm run configure-security --level enhanced
-
-# Enable offline mode (local AI only)
-npm run configure-security --offline true
-```
-
-### 4. Boot
-```bash
-# Boot from USB
-# Insert USB, restart, press F12/F2/Del for boot menu
-# Select USB drive
-
-# Or boot directly if AI OS is installed to disk
-./ai-os-kernel boot
-```
-
-## Running Without Traditional OS
-
-### Minimum Requirements
-- **RAM**: 4GB (8GB recommended for full AI)
-- **Storage**: 32GB (128GB for persistent model)
-- **CPU**: x86_64 with SSE4.2
-- **Display**: VGA compatible (HDMI/DVI/USB-C)
-
-### Boot Sequence
-```
-1. BIOS/UEFI → Load AI OS bootloader
-2. Hardware init → Detect CPU, RAM, storage, network
-3. AI kernel load → Load AI model (size based on hardware)
-4. Privacy AI start → Activate security layer
-5. System configuration → Apply user preferences
-6. AI assistant → Ready for commands
-```
-
-### File System Integration
-
-When booting without OS:
-- **Primary partition**: AI OS system files
-- **User partition**: Personal files (encrypted)
-- **Swap partition**: Virtual memory
-- **Recovery partition**: Boot recovery tools
-
-## System Access Capabilities
-
-With full system access, AI OS can:
-
-### Hardware Control
-- ✅ CPU frequency scaling
-- ✅ GPU power management
-- ✅ Fan speed control
-- ✅ Hardware monitoring (temps, voltages)
-- ✅ Peripheral detection
-
-### System Management
-- ✅ Driver loading/unloading
-- ✅ Service management
-- ✅ Kernel parameter tuning
-- ✅ Bootloader configuration
-- ✅ Boot entry management
-
-### File System
-- ✅ Read/write all files (with permission)
-- ✅ File encryption/decryption
-- ✅ Archive creation/extraction
-- ✅ File system defragmentation
-- ✅ Disk health monitoring
-
-### Network
-- ✅ WiFi scanning & connection
-- ✅ Ethernet configuration
-- ✅ VPN management
-- ✅ Port forwarding
-- ✅ Firewall configuration
-
-### Security
-- ✅ Biometric enrollment
-- ✅ BitLocker/TDE encryption
-- ✅ Certificate management
-- ✅ Password policies
-- ✅ Audit log management
-
-## Privacy AI Command Examples
-
-### Check System Security
-```bash
-# Check current security status
-curl http://localhost:3000/api/security/status
-
-# Response:
-{
-  "level": "enhanced",
-  "accessLevel": 85,
-  "privacyBudget": 92,
-  "threatsBlocked": 3,
-  "lastScan": "2024-01-15T10:00:00Z"
-}
-```
-
-### Request Privileged Access
-```bash
-# Request file access (user approval required)
-curl -X POST http://localhost:3000/api/security/request \
-  -H "Content-Type: application/json" \
-  -d '{
-    "resource": "/etc/shadow",
-    "action": "read",
-    "reason": "password verification",
-    "userId": "admin"
-  }'
-```
-
-### Emergency Lockdown
-```bash
-# Activate emergency security mode
-curl -X POST http://localhost:3000/api/security/lockdown \
-  -H "Content-Type: application/json" \
-  -d '{"reason": "suspected breach"}'
-```
-
-## Advanced Options
-
-### Secure Boot Verification
-```bash
-# Enable verified boot
-npm run enable-secure-boot
-```
-
-### Hardware Key Authentication
-```bash
-# Configure YubiKey for admin access
-npm run configure-hw-key --device /dev/hidraw0
-```
-
-### Offline-Only Mode
-```bash
-# Force local AI models only
-npm run set-mode --offline true
-```
-
-### Air-Gapped Deployment
-For completely isolated systems:
-```bash
-# Generate offline AI model bundle
-npm run build-offline-bundle --output ./offline-model.tar.gz
-
-# Deploy to air-gapped system
-tar -xzf offline-model.tar.gz -C /ai-os/models/
+GPT:  [BIOS boot 1MB] [ESP 100MB FAT32 AI-OS-BOOT] [ext4 root AI-OS-ROOT]
 ```
 
 ## Troubleshooting
 
-### Black Screen on Boot
-- Check display cable connections
-- Try alternate output (HDMI, DisplayPort)
-- Boot in safe mode: Hold Shift during boot
+- **Black screen / straight to Windows:** Secure Boot off; pick the
+  USB entry in the boot menu; try the other entry (UEFI vs legacy)
+  if both appear.
+- **Limine menu but kernel panic about root:** the stick may not have
+  flashed fully — re-flash with Etcher/Rufus DD mode and verify.
+- **Boots to a shell but dashboard unreachable:** on the console,
+  `curl http://localhost:3000/api/health`. If that works, it's
+  networking: check `ip addr` has a 192.168.x.x address, use wired
+  ethernet, and make sure your phone/laptop is on the same network.
+  If curl fails, `rc-service ai-os-kernel status` and
+  `rc-service ai-os-kernel restart`.
+- **Forgot the root password:** it's in
+  `output/ai-os-kernel.root-password.txt` from the build — but tty1
+  auto-logs in anyway, so you can just run `passwd` there.
+- **Windows wants to format the stick:** expected; click Cancel.
+  To reclaim the stick later, reformat it in Windows Disk Management
+  (delete the partitions, create a new volume).
 
-### No Network
-- Verify network cable/WiFi
-- Check router/access point
-- Run: `network troubleshoot`
+## Test in a VM first (optional)
 
-### Slow Performance
-- Check hardware score: `system info --brief`
-- Consider using smaller AI model
-- Add more RAM/storage
-
-## Recovery
-
-### From USB Recovery
-1. Boot from recovery USB
-2. Select "System Restore"
-3. Choose restore point
-4. AI OS will rebuild system
-
-### Command Line Recovery
 ```bash
-# Fix corrupted files
-ai-os --repair --filesystem
-
-# Reset security layer
-ai-os --reset --security
-
-# Full system restore
-ai-os --restore --full
+# ISO, BIOS
+qemu-system-x86_64 -cdrom output/ai-os-kernel.iso -m 2G -netdev user,id=n0,hostfwd=tcp::3000-:3000 -device e1000,netdev=n0
+# USB image, BIOS (persistent)
+qemu-system-x86_64 -drive file=output/ai-os-kernel.img,format=raw -m 2G -netdev user,id=n0,hostfwd=tcp::3000-:3000 -device e1000,netdev=n0
 ```
 
----
-
-## Technical Implementation: How the Bootable Build Works
-
-The `npm run build:usb` command creates a **real bootable operating system** by:
-
-### 1. Base System: Alpine Linux
-- Minimal, security-focused Linux distribution (~5MB rootfs)
-- Uses musl libc and BusyBox for tiny footprint
-- Perfect for appliance-style OS
-
-### 2. Bootloader: Limine
-- Modern, fast bootloader supporting UEFI and BIOS
-- Creates hybrid ISO (boots on USB, CD, VM)
-- No GRUB complexity
-
-### 3. Runtime: Node.js 20 Bundled
-- Statically linked Node.js binary included in rootfs
-- No dependency on host system Node.js
-- Production dependencies pre-installed
-
-### 4. AI OS Kernel Application
-- Your JavaScript application at `/opt/ai-os-kernel`
-- Auto-starts via OpenRC init system
-- Runs as PID 1 replacement (via init.d service)
-
-### 5. Hardware Support
-- Linux LTS kernel with broad hardware support
-- All major WiFi firmware packages included
-- NetworkManager + iwd for WiFi management
-- Automatic hardware detection at boot
-
-### 6. Partition Layout (USB/ISO)
-```
-USB/ISO Disk:
-├── Partition 1 (100MB, FAT32, ESP)  → /boot (kernel, initramfs, limine)
-└── Partition 2 (remainder, ext4)    → / (rootfs with AI OS)
-```
-
-### Build Requirements
-| Platform | Requirements |
-|----------|--------------|
-| Linux | Root/sudo, xorriso, limine, sgdisk, dosfstools, e2fsprogs |
-| macOS | Homebrew: xorriso, limine, gnu-sed, coreutils |
-| Windows | WSL2 (Ubuntu), then run `npm run build:usb:windows` |
-| VM Test | QEMU: `qemu-system-x86_64 -cdrom output/ai-os-kernel.iso -m 2G` |
-
-### What Runs at Boot
-```
-1. BIOS/UEFI → Loads limine from ESP partition
-2. Limine → Loads Linux kernel + initramfs
-3. Kernel → Mounts rootfs (ext4 partition)
-4. OpenRC → Starts services (network, iwd, sshd, ai-os-kernel)
-5. AI OS Kernel → Starts Express server on port 3000
-6. Privacy AI → Activates security layer
-7. Ready → Web UI at http://<ip>:3000
-```
-
-### Verification
-After building, test in VM:
-```bash
-# Quick test (no persistence)
-qemu-system-x86_64 -cdrom output/ai-os-kernel.iso -m 2G -net nic -net user
-
-# With USB image (persistence)
-qemu-system-x86_64 -drive file=output/ai-os-kernel.img,format=raw -m 2G
-```
-
----
-
-**AI OS Boot System** - Your computer's intelligent entry point with built-in privacy protection and maximum security.
+Then open http://localhost:3000/ on the host. UEFI needs OVMF
+firmware (`-bios /usr/share/OVMF/OVMF_CODE_4M.fd` on Ubuntu).

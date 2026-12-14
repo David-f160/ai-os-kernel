@@ -4,8 +4,20 @@
 
 set -e
 
-IMAGE="${2:-ai-os-kernel.img}"
+# Args: device [image] [--force] — --force may appear in any position
+# after the device (it used to be checked only as $3, so omitting the
+# image and passing --force as $2 made it look for an image named
+# "--force"). Default image is where the builder actually puts it:
+# output/ai-os-kernel.img (the old default, ./ai-os-kernel.img, never
+# existed after a build).
 DEVICE="$1"
+IMAGE=""
+FORCE=""
+for arg in "${@:2}"; do
+    if [ "$arg" = "--force" ]; then FORCE="--force"; else IMAGE="$arg"; fi
+done
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IMAGE="${IMAGE:-$SCRIPT_DIR/../output/ai-os-kernel.img}"
 
 if [ -z "$DEVICE" ]; then
     echo "Usage: $0 /dev/sdX [image.img]"
@@ -39,14 +51,24 @@ if [ -n "$ROOT_DEV" ] && [ "$(readlink -f "$DEVICE")" = "$(readlink -f "$ROOT_DE
     exit 1
 fi
 DEV_NAME=$(basename "$(readlink -f "$DEVICE")")
-if [ -f "/sys/block/$DEV_NAME/removable" ] && [ "$(cat "/sys/block/$DEV_NAME/removable")" != "1" ] && [ "$3" != "--force" ]; then
+if [ -f "/sys/block/$DEV_NAME/removable" ] && [ "$(cat "/sys/block/$DEV_NAME/removable")" != "1" ] && [ "$FORCE" != "--force" ]; then
     echo "Error: $DEVICE does not look like a removable USB device."
-    echo "If you are sure, re-run with --force as the third argument."
+    echo "If you are sure, re-run with --force."
     exit 1
 fi
 if findmnt -n -o TARGET "$DEVICE" 2>/dev/null | grep -qE '^/(home)?$'; then
     echo "Error: $DEVICE (or a partition on it) is mounted as a system filesystem."
     exit 1
+fi
+
+# Refuse a stick smaller than the image (dd would silently truncate).
+if command -v blockdev >/dev/null 2>&1; then
+    DEV_BYTES=$(blockdev --getsize64 "$DEVICE" 2>/dev/null || echo 0)
+    IMG_BYTES=$(stat -c%s "$IMAGE" 2>/dev/null || stat -f%z "$IMAGE" 2>/dev/null || echo 0)
+    if [ "$DEV_BYTES" -gt 0 ] && [ "$IMG_BYTES" -gt "$DEV_BYTES" ]; then
+        echo "Error: image is $IMG_BYTES bytes but $DEVICE is only $DEV_BYTES bytes. Use a bigger USB stick."
+        exit 1
+    fi
 fi
 
 echo "⚠️  THIS WILL ERASE ALL DATA ON $DEVICE"
