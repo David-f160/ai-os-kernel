@@ -10,6 +10,13 @@ on your PC; sensitive prompts are scrubbed or kept local before
 anything goes to the cloud. It also builds a bootable USB image that
 boots straight into the AI OS.
 
+![AI OS dashboard in the Minimal Dark theme: Games front screen, Clock, AI Chat, System Stats, Apps & Presets, WiFi, Music, and API Keys widgets](docs/images/dashboard-dark.webp)
+
+*The dashboard in Minimal Dark. Every widget moves, resizes, and
+remembers its place — or tell the AI chat how you want it to look.
+The header honestly says "Demo AI (mock)" until you add a free key
+or start Ollama.*
+
 ## Quickstart (one command)
 
 ```bash
@@ -46,6 +53,33 @@ AI is honestly labelled "Demo AI (mock)" — it never fakes being real.
 Free-tier honesty: OpenRouter's free cap is per account and shared
 across its free models, so rotation routes around a saturated model
 but doesn't raise the cap. Local Ollama is the truly unlimited path.
+
+## Screenshots
+
+**Light theme** — same dashboard, one click (or one chat message) away:
+
+![AI OS dashboard in the Light theme](docs/images/dashboard-light.webp)
+
+**API Keys vault** — paste a free key once; it's stored encrypted on
+your PC only, never shown again, and joins the provider rotation
+automatically:
+
+![API Keys widget: provider picker, password field, rotation order, and saved-keys list](docs/images/api-keys-vault.webp)
+
+**On your phone** — the dashboard stacks cleanly on narrow screens,
+so you can drive the PC from the couch:
+
+<img src="docs/images/dashboard-mobile.webp" alt="AI OS dashboard on a narrow phone screen, widgets stacked in one column" width="320">
+
+**Boots from USB** — the bootable image's first-boot banner prints
+the dashboard address for your phone or another computer:
+
+![AI OS first-boot console banner after booting from USB, showing the dashboard URL and setup steps](docs/images/usb-boot-banner.webp)
+
+> Screenshots were taken on a test machine with no games, music, or
+> keys loaded yet — your dashboard fills in with your own stuff.
+> A social-preview image is ready at `docs/images/social-preview.png`
+> (repo Settings → Social preview to set it).
 
 ## Features
 
