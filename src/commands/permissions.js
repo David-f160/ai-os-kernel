@@ -36,6 +36,13 @@ export const PERMISSION_CATEGORIES = [
     requiresConfirmation: false
   },
   {
+    id: 'reminders',
+    label: 'Reminders & timers',
+    description: 'Let the AI create, list and delete reminders/timers stored only on this PC.',
+    defaultEnabled: true,
+    requiresConfirmation: false
+  },
+  {
     id: 'network-scan',
     label: 'WiFi scanning',
     description: 'Let the AI scan for nearby WiFi networks and report WiFi status.',

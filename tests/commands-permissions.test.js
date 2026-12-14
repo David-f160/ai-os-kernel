@@ -118,7 +118,7 @@ describe('permissions defaults + contract shape', () => {
       const byId = Object.fromEntries(data.categories.map((c) => [c.id, c]));
       assert.deepEqual(Object.keys(byId).sort(), [
         'apps', 'dashboard', 'media', 'network-connect', 'network-scan',
-        'power', 'system-actions', 'system-info'
+        'power', 'reminders', 'system-actions', 'system-info'
       ]);
       for (const id of ['dashboard', 'media', 'network-scan', 'network-connect', 'apps', 'system-info', 'system-actions']) {
         assert.equal(byId[id].enabled, true, `${id} on by default`);

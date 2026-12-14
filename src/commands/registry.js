@@ -40,6 +40,11 @@ import { AuditLog } from './audit.js';
 
 export const COMMAND_SOURCES = ['voice', 'chat', 'button'];
 export const CONFIRMATION_TTL_MS = 2 * 60 * 1000;
+// Bound pending confirmation tokens so a chatty/buggy client
+// cannot grow server memory without limit. Expired tokens are
+// pruned first; a full table refuses honestly instead of
+// silently dropping someone else's pending confirmation.
+export const MAX_PENDING_CONFIRMATIONS = 20;
 
 const SECRET_ARG_KEY = /pass(word|phrase)?|secret|token|api[-_]?key|credential|private/i;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
@@ -57,15 +62,20 @@ export function defaultExecFile(file, args, options = {}) {
   const waitMs = options.waitMs ?? 1500;
   return new Promise((resolve, reject) => {
     let settled = false;
+    // NOTE: no `timeout` option here — Node would kill the child
+    // at timeoutMs even after we resolved "spawned" and unref'd
+    // it, so a terminal/calculator would die seconds after
+    // opening. The deadline below only applies while still
+    // waiting for the grace period to settle.
     const child = nodeExecFile(file, args, {
       shell: false,
       windowsHide: true,
-      timeout: options.timeoutMs ?? 15000,
       maxBuffer: 256 * 1024
     }, (error, stdout, stderr) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(deadline);
       if (error) {
         error.stdout = stdout;
         error.stderr = stderr;
@@ -74,9 +84,19 @@ export function defaultExecFile(file, args, options = {}) {
         resolve({ stdout, stderr, exited: true });
       }
     });
+    const deadline = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { child.kill(); } catch { /* already gone */ }
+      const error = new Error('Command timed out');
+      error.code = 'ETIMEDOUT';
+      reject(error);
+    }, options.timeoutMs ?? 15000);
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      clearTimeout(deadline);
       // Still running after the grace period = a GUI app that
       // opened fine. Do not kill it; just stop waiting on it.
       try { child.unref(); } catch { /* already gone */ }
@@ -86,6 +106,7 @@ export function defaultExecFile(file, args, options = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(deadline);
       reject(error);
     });
   });
@@ -393,6 +414,9 @@ export const COMMANDS = [
       if (bad) return { error: bad };
       const trackId = stringArg(args, 'trackId', { max: 128 });
       if (trackId.error) return trackId;
+      if (trackId.value && !/^[a-f0-9]{16}(-\d+)?$/.test(trackId.value)) {
+        return { error: 'trackId must be an id from the music scan, not a title or path.' };
+      }
       return { args: trackId.value ? { trackId: trackId.value } : {} };
     },
     async execute(args) {
@@ -436,6 +460,137 @@ export const COMMANDS = [
     }
   },
   {
+    id: 'music-volume',
+    category: 'media',
+    label: 'Set music volume',
+    description: 'Set the dashboard player volume (0-100 percent), or step it up/down/mute.',
+    validate(args) {
+      const bad = onlyKeys(args, ['percent', 'action']);
+      if (bad) return { error: bad };
+      const hasPercent = args.percent !== undefined && args.percent !== null;
+      const hasAction = args.action !== undefined && args.action !== null && args.action !== '';
+      if (hasPercent === hasAction) {
+        return { error: 'Give exactly one of percent or action (up, down, mute, unmute).' };
+      }
+      if (hasAction) {
+        if (!['up', 'down', 'mute', 'unmute'].includes(args.action)) {
+          return { error: 'action must be one of: up, down, mute, unmute.' };
+        }
+        return { args: { action: args.action } };
+      }
+      if (typeof args.percent !== 'number' || !Number.isFinite(args.percent) ||
+          args.percent < 0 || args.percent > 100) {
+        return { error: 'percent must be a number from 0 to 100.' };
+      }
+      return { args: { percent: Math.round(args.percent) } };
+    },
+    async execute(args) {
+      // Player volume is browser-side; the dashboard applies it
+      // and reports the real resulting level. This never changes
+      // the operating system's master volume.
+      const message = args.action === 'up' ? 'Turning the music volume up.'
+        : args.action === 'down' ? 'Turning the music volume down.'
+        : args.action === 'mute' ? 'Muting the music player.'
+        : args.action === 'unmute' ? 'Unmuting the music player.'
+        : `Setting the music volume to ${args.percent}%.`;
+      return {
+        ok: true,
+        message,
+        result: { clientAction: 'music-volume', ...args }
+      };
+    }
+  },
+  {
+    id: 'music-status',
+    category: 'media',
+    label: 'What is playing',
+    description: 'Ask the dashboard player what track is playing right now.',
+    validate: noArgs,
+    async execute() {
+      return {
+        ok: true,
+        message: 'Checking the dashboard player.',
+        result: { clientAction: 'music-status' }
+      };
+    }
+  },
+  {
+    id: 'reminder-create',
+    category: 'reminders',
+    label: 'Create a reminder',
+    description: 'Create a local reminder/timer from a delay (stored only on this PC).',
+    validate(args) {
+      const bad = onlyKeys(args, ['text', 'delayMs']);
+      if (bad) return { error: bad };
+      const text = stringArg(args, 'text', { required: true, max: 200 });
+      if (text.error) return text;
+      if (typeof args.delayMs !== 'number' || !Number.isFinite(args.delayMs) ||
+          args.delayMs <= 0 || args.delayMs > 365 * 24 * 60 * 60 * 1000) {
+        return { error: 'delayMs must be a positive delay of at most a year.' };
+      }
+      return { args: { text: text.value.replace(/\s+/g, ' ').trim(), delayMs: Math.round(args.delayMs) } };
+    },
+    async execute(args, ctx) {
+      if (!ctx.reminders?.create) return { ok: false, message: 'Reminders are not available right now.' };
+      const outcome = ctx.reminders.create({ text: args.text, delayMs: args.delayMs });
+      if (outcome.error) return { ok: false, message: outcome.error };
+      // Message deliberately does not echo the reminder text:
+      // audit entries must never carry prompt/user text.
+      return {
+        ok: true,
+        message: `Reminder set for ${new Date(outcome.reminder.dueAt).toLocaleString()}.`,
+        result: { reminder: outcome.reminder, clientAction: 'reminders-refresh' }
+      };
+    }
+  },
+  {
+    id: 'reminder-list',
+    category: 'reminders',
+    label: 'List reminders',
+    description: 'List reminders stored on this PC.',
+    validate: noArgs,
+    async execute(_args, ctx) {
+      if (!ctx.reminders?.list) return { ok: false, message: 'Reminders are not available right now.' };
+      const reminders = ctx.reminders.list().filter((r) => !r.done);
+      return {
+        ok: true,
+        message: reminders.length
+          ? `You have ${reminders.length} reminder${reminders.length === 1 ? '' : 's'}: ` +
+            reminders.map((r) => `"${r.text}" (${r.due ? 'due now' : new Date(r.dueAt).toLocaleString()})`).join('; ') + '.'
+          : 'You have no reminders set.',
+        auditMessage: `Listed ${reminders.length} reminder(s).`,
+        result: { reminders, clientAction: 'reminders-refresh' }
+      };
+    }
+  },
+  {
+    id: 'reminder-delete',
+    category: 'reminders',
+    label: 'Delete a reminder',
+    description: 'Delete one reminder by its id (from the reminders list).',
+    validate(args) {
+      const bad = onlyKeys(args, ['reminderId']);
+      if (bad) return { error: bad };
+      const reminderId = stringArg(args, 'reminderId', { required: true, max: 32 });
+      if (reminderId.error) return reminderId;
+      if (!/^[a-f0-9]{16}$/.test(reminderId.value)) {
+        return { error: 'reminderId must be an id from the reminders list.' };
+      }
+      return { args: { reminderId: reminderId.value } };
+    },
+    async execute(args, ctx) {
+      if (!ctx.reminders?.remove) return { ok: false, message: 'Reminders are not available right now.' };
+      if (!ctx.reminders.remove(args.reminderId)) {
+        return { ok: false, message: 'That reminder was not found — it may already be deleted.' };
+      }
+      return {
+        ok: true,
+        message: 'Deleted that reminder.',
+        result: { clientAction: 'reminders-refresh' }
+      };
+    }
+  },
+  {
     id: 'wifi-scan',
     category: 'network-scan',
     label: 'Scan for WiFi networks',
@@ -453,6 +608,7 @@ export const COMMANDS = [
         message: names.length
           ? `Found ${names.length} WiFi network${names.length === 1 ? '' : 's'}: ${names.join(', ')}.`
           : 'No WiFi networks found nearby.',
+        auditMessage: `WiFi scan found ${names.length} network(s).`,
         result: scan
       };
     }
@@ -474,6 +630,7 @@ export const COMMANDS = [
         message: status.connected
           ? `Connected to "${status.ssid}"${status.signal != null ? ` (${status.signal}% signal)` : ''}.`
           : 'Not connected to WiFi right now.',
+        auditMessage: status.connected ? 'WiFi status: connected.' : 'WiFi status: not connected.',
         result: status
       };
     }
@@ -507,8 +664,13 @@ export const COMMANDS = [
       }
       // Voice transcripts lose SSID capitalisation, so match
       // case-insensitively and connect using the scanned spelling.
-      const network = scan.networks.find((n) =>
+      const matches = scan.networks.filter((n) =>
         n.ssid === args.ssid || n.ssid.toLowerCase() === args.ssid.toLowerCase());
+      const distinct = [...new Set(matches.map((n) => n.ssid))];
+      if (distinct.length > 1) {
+        return { error: 'More than one visible network matches that name with different capitalisation — use the WiFi widget so you pick the exact one.' };
+      }
+      const network = matches[0];
       if (!network) {
         return { error: `I cannot see a WiFi network called "${args.ssid}" right now — scan again or check the name.` };
       }
@@ -524,11 +686,24 @@ export const COMMANDS = [
       const checked = await this.precheck(args, ctx);
       if (checked?.error) return { ok: false, message: checked.error };
       const ssid = checked?.ssid || args.ssid;
+      if (typeof ctx.isCategoryEnabled === 'function' && !ctx.isCategoryEnabled('network-connect')) {
+        return { ok: false, message: '"WiFi connecting" was turned off in Permissions, so that was cancelled — nothing was run.' };
+      }
       const result = await ctx.network.connect(ssid, '');
       if (!result.success) {
-        return { ok: false, message: result.message || `Could not connect to "${ssid}".`, result };
+        return {
+          ok: false,
+          message: result.message || `Could not connect to "${ssid}".`,
+          auditMessage: 'WiFi connect failed.',
+          result
+        };
       }
-      return { ok: true, message: `Connected to "${ssid}".`, result };
+      return {
+        ok: true,
+        message: `Connected to "${ssid}".`,
+        auditMessage: 'Connected to an open WiFi network.',
+        result
+      };
     }
   },
   {
@@ -539,8 +714,13 @@ export const COMMANDS = [
     validate(args) {
       const bad = onlyKeys(args, ['gameId', 'id']);
       if (bad) return { error: bad };
-      const gameId = stringArg(args, 'gameId', { max: 128 }).value ??
-        stringArg(args, 'id', { max: 128 }).value;
+      // A present-but-invalid gameId is refused, never silently
+      // ignored in favour of a valid id.
+      const primary = stringArg(args, 'gameId', { max: 128 });
+      if (primary.error) return primary;
+      const fallback = stringArg(args, 'id', { max: 128 });
+      if (fallback.error) return fallback;
+      const gameId = primary.value ?? fallback.value;
       if (!gameId) return { error: 'gameId is required (an id from the games scan).' };
       if (!/^[a-z0-9][a-z0-9_-]{0,127}$/.test(gameId)) {
         return { error: 'gameId must be an id from the games scan, not a path.' };
@@ -552,8 +732,15 @@ export const COMMANDS = [
         return { ok: false, message: 'Game launching is not available right now.' };
       }
       const result = await ctx.launchGame(args.gameId);
-      if (!result.success) return { ok: false, message: result.error || 'That game could not be launched.' };
-      return { ok: true, message: result.message || `Launched ${result.game || args.gameId}.`, result };
+      if (!result.success) {
+        return { ok: false, message: result.error || 'That game could not be launched.', auditMessage: 'Game launch failed.' };
+      }
+      return {
+        ok: true,
+        message: result.message || `Launched ${result.game || args.gameId}.`,
+        auditMessage: 'Launched a scanned game/app.',
+        result
+      };
     }
   },
   {
@@ -573,6 +760,7 @@ export const COMMANDS = [
         message: games.length
           ? `Found ${games.length} game${games.length === 1 ? '' : 's'}: ${games.map((g) => g.name).join(', ')}.`
           : 'No games found on this computer yet.',
+        auditMessage: `Game scan found ${games.length} game(s).`,
         result: { games, note: result.note || null, clientAction: 'refresh-dashboard' }
       };
     }
@@ -722,6 +910,7 @@ export class CommandService {
     this._platform = options.platform;
     // hash(token) -> { commandId, args, source, expiresAt }
     this._pending = new Map();
+    this._cancelled = new Map(); // hash -> {commandId, label, expiresAt}
   }
 
   _ctx() {
@@ -735,8 +924,8 @@ export class CommandService {
     this.audit.append({ commandId, source, result, message });
   }
 
-  _refused(commandId, source, message) {
-    this._record(commandId, source, 'refused', message);
+  _refused(commandId, source, message, auditMessage) {
+    this._record(commandId, source, 'refused', auditMessage || message);
     return { status: 'refused', commandId, message };
   }
 
@@ -744,6 +933,9 @@ export class CommandService {
     const now = this._now();
     for (const [hash, pending] of this._pending) {
       if (pending.expiresAt <= now) this._pending.delete(hash);
+    }
+    for (const [hash, cancelled] of this._cancelled) {
+      if (cancelled.expiresAt <= now) this._cancelled.delete(hash);
     }
   }
 
@@ -768,7 +960,8 @@ export class CommandService {
         'unknown',
         safeSource,
         `I do not have a command called "${String(commandId ?? '').slice(0, 64)}" — ` +
-          'I can only run the allowlisted commands. ' + allowedSummary()
+          'I can only run the allowlisted commands. ' + allowedSummary(),
+        'Unknown command refused.'
       );
     }
     if (args !== undefined && (typeof args !== 'object' || args === null || Array.isArray(args))) {
@@ -793,17 +986,29 @@ export class CommandService {
       );
     }
     const validated = command.validate({ ...rawArgs });
-    if (validated.error) return this._refused(command.id, safeSource, validated.error);
+    if (validated.error) return this._refused(command.id, safeSource, validated.error, `Invalid arguments for ${command.id}.`);
     const cleanArgs = validated.args;
 
     const ctx = this._ctx();
     if (typeof command.precheck === 'function') {
       const precheck = await command.precheck(cleanArgs, ctx).catch(() => ({ error: 'That check failed on this machine.' }));
-      if (precheck?.error) return this._refused(command.id, safeSource, precheck.error);
+      if (precheck?.error) {
+        return this._refused(command.id, safeSource, precheck.error, `${command.id} precheck refused.`);
+      }
+      // Bind confirmation to the exact resolved args (e.g. the
+      // scanned SSID spelling), not the typed approximation.
+      if (precheck?.ssid) cleanArgs.ssid = precheck.ssid;
     }
 
     if (commandRequiresConfirmation(command)) {
       this._prunePending();
+      if (this._pending.size >= MAX_PENDING_CONFIRMATIONS) {
+        return this._refused(
+          command.id,
+          safeSource,
+          'Too many commands are already waiting for confirmation — confirm or ignore those first, then ask again.'
+        );
+      }
       const confirmationToken = randomBytes(32).toString('base64url');
       const expiresAtMs = this._now() + this._confirmationTtlMs;
       this._pending.set(tokenHash(confirmationToken), {
@@ -813,7 +1018,7 @@ export class CommandService {
         expiresAt: expiresAtMs
       });
       const message = confirmationMessage(command, cleanArgs);
-      this._record(command.id, safeSource, 'confirmation-required', message);
+      this._record(command.id, safeSource, 'confirmation-required', `Confirmation requested for ${command.id}.`);
       return {
         status: 'confirmation-required',
         commandId: command.id,
@@ -839,6 +1044,15 @@ export class CommandService {
     const hash = tokenHash(confirmationToken);
     const pending = this._pending.get(hash);
     if (!pending) {
+      const cancelled = this._cancelled.get(hash);
+      if (cancelled) {
+        this._cancelled.delete(hash);
+        return this._refused(
+          cancelled.commandId,
+          'unknown',
+          `"${cancelled.label}" was turned off in Permissions, so that was cancelled — nothing was run.`
+        );
+      }
       return this._refused(
         'unknown',
         'unknown',
@@ -875,6 +1089,15 @@ export class CommandService {
   }
 
   async _run(command, args, source, ctx) {
+    if (!this.permissions.isEnabled(command.category)) {
+      const category = categoryOf(command);
+      return this._refused(
+        command.id,
+        source,
+        `"${category.label}" was turned off in Permissions, so that was cancelled — nothing was run.`
+      );
+    }
+    ctx.isCategoryEnabled = (categoryId) => this.permissions.isEnabled(categoryId);
     let outcome;
     try {
       outcome = await command.execute(args, ctx);
@@ -882,15 +1105,45 @@ export class CommandService {
       outcome = { ok: false, message: 'That command failed on this machine — nothing more was run.' };
     }
     if (!outcome?.ok) {
-      return this._refused(command.id, source, outcome?.message || 'That command could not be done.');
+      // auditMessage lets a command keep user-derived text (SSIDs,
+      // game/track/reminder names) out of the audit log while the
+      // owner still sees the full message in chat.
+      const refused = this._refused(
+        command.id, source,
+        outcome?.auditMessage || outcome?.message || 'That command could not be done.'
+      );
+      return { ...refused, message: outcome?.message || refused.message };
     }
-    this._record(command.id, source, 'executed', outcome.message);
+    this._record(command.id, source, 'executed', outcome.auditMessage || outcome.message);
     return {
       status: 'executed',
       commandId: command.id,
       message: outcome.message,
       ...(outcome.result !== undefined ? { result: outcome.result } : {})
     };
+  }
+
+  /**
+   * Toggle a category through the service so disabling it also
+   * cancels its pending confirmations (off->on cannot revive a
+   * token issued before the disable).
+   */
+  setPermissionEnabled(categoryId, enabled) {
+    const categories = this.permissions.setEnabled(categoryId, enabled);
+    if (categories && enabled === false) {
+      for (const [hash, pending] of this._pending) {
+        const pendingCommand = getCommand(pending.commandId);
+        if (pendingCommand?.category === categoryId) {
+          this._pending.delete(hash);
+          this._cancelled.set(hash, {
+            commandId: pending.commandId,
+            label: categoryOf(pendingCommand).label,
+            expiresAt: pending.expiresAt
+          });
+        }
+      }
+    }
+    return categories;
   }
 
   /**
@@ -910,14 +1163,19 @@ export class CommandService {
   }
 
   /** Record a chat-originated refusal that never reached execute(). */
-  recordRefusal(commandId, source, message) {
-    return this._refused(commandId, COMMAND_SOURCES.includes(source) ? source : 'chat', message);
+  recordRefusal(commandId, source, message, auditMessage) {
+    return this._refused(
+      commandId,
+      COMMAND_SOURCES.includes(source) ? source : 'chat',
+      message,
+      auditMessage || 'Chat command refused.'
+    );
   }
 
   /** Record a chat action (restyle/panel) that already ran locally. */
-  recordExecuted(commandId, source, message) {
+  recordExecuted(commandId, source, message, auditMessage) {
     const safeSource = COMMAND_SOURCES.includes(source) ? source : 'chat';
-    this._record(commandId, safeSource, 'executed', message);
+    this._record(commandId, safeSource, 'executed', auditMessage || 'Chat command executed.');
     return { status: 'executed', commandId, message };
   }
 }

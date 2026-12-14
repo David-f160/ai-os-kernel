@@ -44,7 +44,7 @@ function sanitizeEntry(entry, now) {
     commandId: COMMAND_ID_RE.test(entry?.commandId || '') ? entry.commandId : 'unknown',
     source: SOURCES.has(entry?.source) ? entry.source : 'unknown',
     result: RESULTS.has(entry?.result) ? entry.result : 'refused',
-    message: String(entry?.message || '').replace(/\s+/g, ' ').trim().slice(0, 300)
+    message: String(entry?.message || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300)
   };
 }
 
@@ -72,7 +72,7 @@ export class AuditLog {
               commandId: COMMAND_ID_RE.test(parsed.commandId || '') ? parsed.commandId : 'unknown',
               source: SOURCES.has(parsed.source) ? parsed.source : 'unknown',
               result: RESULTS.has(parsed.result) ? parsed.result : 'refused',
-              message: String(parsed.message || '').slice(0, 300)
+              message: String(parsed.message || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').slice(0, 300)
             });
           }
         } catch { /* skip a torn line rather than lose the log */ }

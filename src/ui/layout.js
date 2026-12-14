@@ -21,6 +21,7 @@ export const WIDGETS = {
   apps: { id: 'apps', name: 'Apps', description: 'Quick presets: coding, gaming, media, and more', defaultSize: 'medium' },
   wifi: { id: 'wifi', name: 'WiFi', description: 'Real WiFi status, scan and connect (nmcli on Linux, netsh on Windows)', defaultSize: 'medium' },
   apikeys: { id: 'apikeys', name: 'API Keys', description: 'Add cloud AI keys (OpenRouter, Groq, OpenAI, custom) — stored encrypted on this PC, rotation picks the best working model', defaultSize: 'large' },
+  reminders: { id: 'reminders', name: 'Reminders', description: 'Local reminders and timers — stored only on this PC, due ones show a banner here', defaultSize: 'medium' },
   permissions: { id: 'permissions', name: 'Permissions', description: 'Choose what the AI is allowed to do on this PC — power is off by default, and risky actions ask first', defaultSize: 'large' }
 };
 
@@ -42,6 +43,7 @@ export function defaultLayout() {
       { id: 'apps', size: 'medium' },
       { id: 'wifi', size: 'medium' },
       { id: 'music', size: 'medium' },
+      { id: 'reminders', size: 'medium' },
       // Last by default: key setup and permissions matter, but the
       // dashboard is a home screen first, not a settings page.
       // Removable/re-addable like every widget; existing saved

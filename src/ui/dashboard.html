@@ -249,6 +249,31 @@
         .confirm-note { font-size: 0.85rem; margin-top: 12px; margin-bottom: 0; }
 
         .clock-big { font-size: 2.2rem; font-weight: bold; }
+
+        /* Reminders widget + due banner */
+        .reminder-banner { display: none; margin-bottom: var(--theme-gap, 16px); padding: 16px 20px; border-radius: var(--theme-radius, 16px); border: 1px solid var(--theme-accent, #3b82f6); background: color-mix(in srgb, var(--theme-accent, #3b82f6) 18%, var(--theme-surface, #1e293b)); }
+        .reminder-banner.visible { display: block; }
+        .reminder-banner h2 { font-size: 1.05rem; margin-bottom: 8px; }
+        .reminder-banner ul { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+        .reminder-banner li { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+        .reminders-help { color: var(--theme-muted, #94a3b8); font-size: 0.9rem; line-height: 1.5; margin-bottom: 12px; }
+        .reminders-form { display: grid; grid-template-columns: 1fr 90px 110px; gap: 8px; }
+        .reminders-form input, .reminders-form select { width: 100%; min-width: 0; padding: 10px; }
+        .reminders-form .btn { grid-column: 1 / -1; padding: 10px; }
+        .reminders-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .reminders-status { margin-top: 10px; font-size: 0.92rem; line-height: 1.45; min-height: 1.2em; overflow-wrap: anywhere; }
+        .reminders-status.error { color: var(--theme-error, #f87171); }
+        .reminders-status.ok { color: var(--theme-ok, #34d399); }
+        .reminders-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 320px; overflow-y: auto; }
+        .reminder-item { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; flex-wrap: wrap; background: var(--theme-inset, rgba(0,0,0,0.2)); border: 1px solid var(--theme-border, transparent); border-radius: 8px; padding: 10px 12px; }
+        .reminder-item.due { border-color: var(--theme-accent, #3b82f6); }
+        .reminder-item.done { opacity: 0.65; }
+        .reminder-text { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+        .reminder-meta { color: var(--theme-muted, #94a3b8); font-size: 0.85rem; margin-top: 2px; }
+        .reminder-item-actions { display: flex; gap: 6px; flex: none; flex-wrap: wrap; }
+        .reminder-item-actions button { background: var(--theme-inset, transparent); border: 1px solid var(--theme-border, rgba(255,255,255,0.2)); color: var(--theme-text, #fff); border-radius: 6px; cursor: pointer; padding: 8px 12px; min-height: 40px; font-size: 0.9rem; }
+        @media (max-width: 560px) { .reminders-form { grid-template-columns: 1fr 1fr; } .reminders-form #reminderText { grid-column: 1 / -1; } }
+
         .muted { color: var(--theme-muted, #94a3b8); }
         .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: var(--theme-gap, 16px); }
         #addWidgetSelect { min-width: 190px; }
@@ -297,6 +322,11 @@
             <button class="btn" id="addWidgetBtn">Add</button>
             <span class="muted">Tip: try asking the chat “make it dark” or “put my games on the front screen” — or “make me a panel with buttons for dark mode and games first”.</span>
         </div>
+
+        <section class="reminder-banner" id="reminderBanner" aria-live="polite" aria-label="Due reminders">
+            <h2>⏰ Reminder due</h2>
+            <ul id="reminderBannerList"></ul>
+        </section>
 
         <main class="grid" id="widgetGrid" tabindex="-1"><div class="loading-state">Loading workspace...</div></main>
     </div>
@@ -704,6 +734,30 @@
                         <p class="music-message" id="musicMessage" aria-live="polite"></p>
                         <ul class="music-list" id="musicList"></ul>`);
                     wireMusicWidget(card);
+                    return card;
+                }
+                case 'reminders': {
+                    const card = widgetCard(id, 'Reminders', `
+                        <p class="reminders-help">Stored only on this PC. Try asking the chat
+                        “remind me in 10 minutes to stretch” or “set a timer for 5 minutes”.
+                        Due reminders show a banner at the top of the dashboard.</p>
+                        <form class="reminders-form" id="remindersForm" autocomplete="off">
+                            <input type="text" id="reminderText" maxlength="200" placeholder="Remind me to…" aria-label="Reminder text">
+                            <input type="number" id="reminderAmount" value="10" min="1" step="1" aria-label="How long from now">
+                            <select id="reminderUnit" aria-label="Time unit">
+                                <option value="60000" selected>minutes</option>
+                                <option value="3600000">hours</option>
+                                <option value="86400000">days</option>
+                            </select>
+                            <button class="btn" type="submit">Set reminder</button>
+                        </form>
+                        <div class="reminders-actions">
+                            <button class="btn btn-small btn-ghost" id="remindersRefreshBtn" type="button">Refresh</button>
+                            <button class="btn btn-small btn-ghost" id="remindersNotifyBtn" type="button">Enable browser notifications</button>
+                        </div>
+                        <p class="reminders-status" id="remindersStatus" aria-live="polite"></p>
+                        <ul class="reminders-list" id="remindersList"><li class="muted">Loading reminders…</li></ul>`);
+                    wireRemindersWidget(card);
                     return card;
                 }
                 case 'permissions': {
@@ -1311,6 +1365,191 @@
             });
         }
 
+
+        // --- Reminders widget + due banner ------------------------
+        // Local-only reminders from /api/reminders. Reminder text is
+        // personal data rendered with textContent only. Due ones show
+        // a banner above the grid even if the widget was removed;
+        // browser Notifications are opt-in via the widget button and
+        // never requested automatically.
+        let remindersCache = [];
+        const notifiedReminderIds = new Set();
+
+        function setRemindersStatus(text, kind) {
+            const el = document.getElementById('remindersStatus');
+            if (!el) return;
+            el.textContent = text || '';
+            el.className = `reminders-status${kind ? ` ${kind}` : ''}`;
+            schedulePackMasonry();
+        }
+
+        function reminderWhen(reminder) {
+            const due = new Date(reminder.dueAt);
+            if (reminder.done) return `Done · was due ${due.toLocaleString()}`;
+            if (reminder.due) return `Due now · ${due.toLocaleString()}`;
+            const mins = Math.max(1, Math.round((due.getTime() - Date.now()) / 60000));
+            const relative = mins < 60 ? `in ${mins} min`
+                : mins < 1440 ? `in ${Math.round(mins / 60)} hr`
+                : `in ${Math.round(mins / 1440)} day${Math.round(mins / 1440) === 1 ? '' : 's'}`;
+            return `${relative} · ${due.toLocaleString()}`;
+        }
+
+        async function reminderAction(path, options, successText) {
+            try {
+                await authedApi(path, options);
+                if (successText) setRemindersStatus(successText, 'ok');
+                await loadReminders();
+            } catch (e) {
+                setRemindersStatus(
+                    e.status === 401
+                        ? 'Reminders are locked — paste a saved key in the API Keys widget to unlock.'
+                        : `Could not update reminders: ${e.message}`,
+                    'error'
+                );
+            }
+        }
+
+        function renderReminders() {
+            const banner = document.getElementById('reminderBanner');
+            const bannerList = document.getElementById('reminderBannerList');
+            const due = remindersCache.filter((r) => r.due && !r.done);
+            if (banner && bannerList) {
+                banner.classList.toggle('visible', due.length > 0);
+                bannerList.innerHTML = '';
+                due.forEach((reminder) => {
+                    const li = document.createElement('li');
+                    const text = document.createElement('span');
+                    text.textContent = reminder.text;
+                    const doneBtn = document.createElement('button');
+                    doneBtn.type = 'button';
+                    doneBtn.className = 'btn btn-small';
+                    doneBtn.textContent = 'Done';
+                    doneBtn.setAttribute('aria-label', `Mark reminder done: ${reminder.text}`);
+                    doneBtn.addEventListener('click', () => void reminderAction(
+                        `/reminders/${encodeURIComponent(reminder.id)}/done`,
+                        { method: 'POST', body: JSON.stringify({ done: true }) },
+                        'Marked done.'
+                    ));
+                    li.appendChild(text);
+                    li.appendChild(doneBtn);
+                    bannerList.appendChild(li);
+                    if (!notifiedReminderIds.has(reminder.id)) {
+                        notifiedReminderIds.add(reminder.id);
+                        if ('Notification' in window && Notification.permission === 'granted') {
+                            try { new Notification('AI OS reminder', { body: reminder.text }); } catch { /* banner still shows */ }
+                        }
+                    }
+                });
+            }
+            const list = document.getElementById('remindersList');
+            if (!list) return;
+            list.innerHTML = '';
+            if (remindersCache.length === 0) {
+                const li = document.createElement('li');
+                li.className = 'muted';
+                li.textContent = 'No reminders yet — set one above, or ask the chat.';
+                list.appendChild(li);
+                return;
+            }
+            remindersCache.forEach((reminder) => {
+                const li = document.createElement('li');
+                li.className = `reminder-item${reminder.due ? ' due' : ''}${reminder.done ? ' done' : ''}`;
+                const main = document.createElement('div');
+                const text = document.createElement('div');
+                text.className = 'reminder-text';
+                text.textContent = reminder.text;
+                const meta = document.createElement('div');
+                meta.className = 'reminder-meta';
+                meta.textContent = reminderWhen(reminder);
+                main.appendChild(text);
+                main.appendChild(meta);
+                const actions = document.createElement('div');
+                actions.className = 'reminder-item-actions';
+                const doneBtn = document.createElement('button');
+                doneBtn.type = 'button';
+                doneBtn.textContent = reminder.done ? 'Undo' : 'Done';
+                doneBtn.setAttribute('aria-label', `${reminder.done ? 'Mark not done' : 'Mark done'}: ${reminder.text}`);
+                doneBtn.addEventListener('click', () => void reminderAction(
+                    `/reminders/${encodeURIComponent(reminder.id)}/done`,
+                    { method: 'POST', body: JSON.stringify({ done: !reminder.done }) },
+                    reminder.done ? 'Reminder active again.' : 'Marked done.'
+                ));
+                const deleteBtn = document.createElement('button');
+                deleteBtn.type = 'button';
+                deleteBtn.textContent = 'Delete';
+                deleteBtn.setAttribute('aria-label', `Delete reminder: ${reminder.text}`);
+                deleteBtn.addEventListener('click', () => void reminderAction(
+                    `/reminders/${encodeURIComponent(reminder.id)}`,
+                    { method: 'DELETE' },
+                    'Reminder deleted.'
+                ));
+                actions.appendChild(doneBtn);
+                actions.appendChild(deleteBtn);
+                li.appendChild(main);
+                li.appendChild(actions);
+                list.appendChild(li);
+            });
+            schedulePackMasonry();
+        }
+
+        async function loadReminders() {
+            try {
+                const data = await authedApi('/reminders');
+                remindersCache = Array.isArray(data.reminders) ? data.reminders : [];
+            } catch (e) {
+                const list = document.getElementById('remindersList');
+                if (list) {
+                    list.innerHTML = '';
+                    const li = document.createElement('li');
+                    li.className = 'muted';
+                    li.textContent = e.status === 401
+                        ? 'Locked — paste a saved key in the API Keys widget to see reminders.'
+                        : `Could not load reminders: ${e.message}`;
+                    list.appendChild(li);
+                }
+                return;
+            }
+            renderReminders();
+        }
+
+        function wireRemindersWidget(card) {
+            card.querySelector('#remindersForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const textEl = card.querySelector('#reminderText');
+                const amount = Number(card.querySelector('#reminderAmount').value);
+                const unit = Number(card.querySelector('#reminderUnit').value);
+                const text = textEl.value.trim();
+                if (!text || !Number.isFinite(amount) || amount <= 0) {
+                    setRemindersStatus('Write what to remind you about, and how long from now.', 'error');
+                    return;
+                }
+                await reminderAction('/reminders', {
+                    method: 'POST',
+                    body: JSON.stringify({ text, delayMs: Math.round(amount * unit) })
+                }, 'Reminder set.');
+                textEl.value = '';
+            });
+            card.querySelector('#remindersRefreshBtn').addEventListener('click', () => void loadReminders());
+            const notifyBtn = card.querySelector('#remindersNotifyBtn');
+            const syncNotifyBtn = () => {
+                if (!('Notification' in window)) {
+                    notifyBtn.textContent = 'Browser notifications unavailable';
+                    notifyBtn.disabled = true;
+                } else if (Notification.permission === 'granted') {
+                    notifyBtn.textContent = 'Browser notifications on';
+                    notifyBtn.disabled = true;
+                } else if (Notification.permission === 'denied') {
+                    notifyBtn.textContent = 'Browser notifications blocked in browser settings';
+                    notifyBtn.disabled = true;
+                }
+            };
+            syncNotifyBtn();
+            notifyBtn.addEventListener('click', async () => {
+                try { await Notification.requestPermission(); } catch { /* banner still works */ }
+                syncNotifyBtn();
+            });
+        }
+
         // --- Permissions widget + voice chat + confirmation -------
         // Backend contract (built in parallel):
         //   GET  /api/permissions -> {categories, commands, recentActivity}
@@ -1360,7 +1599,9 @@
             return p;
         }
 
+        let loadPermissionsSeq = 0;
         async function loadPermissions(restoreCategoryId) {
+            const seq = ++loadPermissionsSeq;
             const catsEl = document.getElementById('permCategories');
             const cmdsEl = document.getElementById('permCommands');
             const activityEl = document.getElementById('permActivity');
@@ -1368,7 +1609,9 @@
             let data;
             try {
                 data = await authedApi('/permissions');
+                if (seq !== loadPermissionsSeq) return; // stale response
             } catch (e) {
+                if (seq !== loadPermissionsSeq) return;
                 catsEl.innerHTML = '';
                 catsEl.appendChild(permEmptyNote('Permissions could not be loaded, so nothing can be changed here right now.'));
                 cmdsEl.innerHTML = '';
@@ -1537,6 +1780,8 @@
                 if (!musicTracks.some((t) => t.id === result.trackId)) await loadMusic();
                 const idx = musicTracks.findIndex((t) => t.id === result.trackId);
                 if (idx >= 0) { playMusicTrack(idx); return; }
+                addMessage('ai', 'That track is not in the music scan anymore, so nothing was played. Press Refresh in the Music widget and try again.');
+                return;
             }
             if (musicCurrentId) {
                 musicAudio.play().catch((e) => setMusicMessage(`Could not play: ${e.message}`, 'error'));
@@ -1572,13 +1817,33 @@
                     stepMusicTrack(-1);
                     break;
                 case 'music-volume': {
-                    const volume = Number(result.volume);
-                    if (Number.isFinite(volume)) {
-                        musicAudio.volume = Math.min(1, Math.max(0, volume > 1 ? volume / 100 : volume));
-                        syncMusicUi();
+                    if (result.action === 'up') musicAudio.volume = Math.min(1, musicAudio.volume + 0.1);
+                    else if (result.action === 'down') musicAudio.volume = Math.max(0, musicAudio.volume - 0.1);
+                    else if (result.action === 'mute') musicAudio.muted = true;
+                    else if (result.action === 'unmute') musicAudio.muted = false;
+                    else {
+                        const volume = Number(result.percent ?? result.volume);
+                        if (Number.isFinite(volume)) {
+                            musicAudio.volume = Math.min(1, Math.max(0, volume > 1 ? volume / 100 : volume));
+                            if (musicAudio.volume > 0) musicAudio.muted = false;
+                        }
                     }
+                    syncMusicUi();
+                    addMessage('ai', musicAudio.muted
+                        ? 'Music player muted.'
+                        : `Music volume is now ${Math.round(musicAudio.volume * 100)}%.`);
                     break;
                 }
+                case 'music-status': {
+                    const track = musicTracks[currentMusicIndex()];
+                    addMessage('ai', track
+                        ? `${musicAudio.paused ? 'Paused' : 'Now playing'}: ${track.title} (volume ${Math.round(musicAudio.volume * 100)}%${musicAudio.muted ? ', muted' : ''}).`
+                        : 'Nothing is playing in the dashboard player right now.');
+                    break;
+                }
+                case 'reminders-refresh':
+                    void loadReminders();
+                    break;
                 default:
                     break;
             }
@@ -1587,6 +1852,8 @@
         // --- Confirmation dialog ----------------------------------
         let pendingConfirmation = null;
         const confirmationQueue = [];
+        const MAX_CONFIRMATION_QUEUE = 20;
+        let confirmationInFlight = false;
         let confirmExpiryTimer = null;
         let confirmReturnFocus = null;
 
@@ -1612,6 +1879,10 @@
                 return;
             }
             if (pendingConfirmation) {
+                if (confirmationQueue.length >= MAX_CONFIRMATION_QUEUE) {
+                    addMessage('ai', 'Too many commands are already waiting for confirmation, so that one was not queued — nothing was done.');
+                    return;
+                }
                 confirmationQueue.push(command);
                 return;
             }
@@ -1638,7 +1909,7 @@
                 }
                 confirmExpiryTimer = setTimeout(() => {
                     if (pendingConfirmation !== command) return;
-                    closeConfirmation();
+                    closeConfirmation(command);
                     addMessage('ai', 'That confirmation expired, so nothing was done. Ask again if you still want it.');
                 }, Math.min(msLeft, 2147483647));
             } else {
@@ -1654,7 +1925,8 @@
             document.getElementById('confirmCancelBtn').focus();
         }
 
-        function closeConfirmation() {
+        function closeConfirmation(expected) {
+            if (expected && pendingConfirmation !== expected) return;
             if (confirmExpiryTimer) clearTimeout(confirmExpiryTimer);
             confirmExpiryTimer = null;
             pendingConfirmation = null;
@@ -1670,14 +1942,17 @@
         }
 
         function cancelConfirmation() {
-            if (!pendingConfirmation) return;
+            if (!pendingConfirmation || confirmationInFlight) return;
             closeConfirmation();
             addMessage('ai', 'Cancelled — nothing was done.');
         }
 
         async function confirmPendingCommand() {
-            if (!pendingConfirmation) return;
+            if (!pendingConfirmation || confirmationInFlight) return;
             const command = pendingConfirmation;
+            confirmationInFlight = true;
+            if (confirmExpiryTimer) clearTimeout(confirmExpiryTimer);
+            confirmExpiryTimer = null;
             const runBtn = document.getElementById('confirmRunBtn');
             const cancelBtn = document.getElementById('confirmCancelBtn');
             const status = document.getElementById('confirmStatus');
@@ -1690,13 +1965,15 @@
                     method: 'POST',
                     body: JSON.stringify({ confirmationToken: command.confirmationToken, apiKey: authApiKey() })
                 });
-                closeConfirmation();
+                confirmationInFlight = false;
+                closeConfirmation(command);
                 const message = data.message || (data.status === 'executed' ? 'Done.' : 'Confirmed.');
                 addMessage('ai', message);
                 speakReply(message);
                 handleClientAction(data.result || data);
                 void loadPermissions();
             } catch (e) {
+                confirmationInFlight = false;
                 status.textContent = e.status === 401
                     ? 'Confirming needs your API key — unlock it in the API Keys widget, then try again. Nothing was run.'
                     : `Could not confirm: ${e.message}. Nothing was run — you can cancel and ask again.`;
@@ -2094,6 +2371,7 @@
                     { id: 'apps', size: 'medium' },
                     { id: 'wifi', size: 'medium' },
                     { id: 'music', size: 'medium' },
+                    { id: 'reminders', size: 'medium' },
                     { id: 'apikeys', size: 'large' },
                     { id: 'permissions', size: 'large' }
                 ] };
@@ -2106,6 +2384,7 @@
             void loadMusic().then(schedulePackMasonry);
             void loadApiKeys().then(schedulePackMasonry);
             void loadPermissions().then(schedulePackMasonry);
+            void loadReminders().then(schedulePackMasonry);
             tickClock();
             wireStaticButtons();
         }
@@ -2145,6 +2424,12 @@
                 const grid = document.getElementById('widgetGrid');
                 if (grid) grid.innerHTML = '<div class="loading-state">Workspace unavailable - retry in a moment.</div>';
             });
+            if (!window.__aiOsReminderPollStarted) {
+                window.__aiOsReminderPollStarted = true;
+                // Cheap authenticated list every 20s so a due banner
+                // appears without a manual refresh; hidden tabs skip.
+                setInterval(() => { if (!document.hidden) void loadReminders(); }, 20000);
+            }
             if (!window.__aiOsClockStarted) {
                 window.__aiOsClockStarted = true;
                 // The clock shows HH:MM, so waking every second was

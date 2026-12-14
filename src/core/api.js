@@ -27,8 +27,9 @@ import { PerformanceManager } from '../ui/performance.js';
 import { scanGames, launchGame } from '../games/games.js';
 import { createNetworkManager, validateSsid, validateWifiPassword } from '../network/manager.js';
 import { createMusicLibrary, streamTrack } from '../music/library.js';
-import { createCommandService, listCommands } from '../commands/registry.js';
+import { createCommandService, listCommands, getCommand, commandRequiresConfirmation } from '../commands/registry.js';
 import { parseCommandIntent } from '../commands/intent.js';
+import { RemindersStore } from '../reminders/store.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -169,7 +170,7 @@ export function initAPI(app, systemState) {
     '/api/music', '/api/games', '/api/panels',
     // Permission switches + recent command activity reveal what
     // the AI may do and has done on this PC.
-    '/api/permissions'
+    '/api/permissions', '/api/reminders'
   ]);
   app.use((req, res, next) => {
     if (rateLimitOff || !req.path.startsWith('/api/')) return next();
@@ -506,6 +507,15 @@ export function initAPI(app, systemState) {
   const musicLibrary = systemState.musicLibrary ||
     (systemState.musicLibrary = createMusicLibrary());
 
+  // Reminders: local-only text + due time in configs/reminders.json.
+  // Manual dashboard controls use the endpoints below; AI/voice
+  // creation goes through the allowlisted reminder commands and
+  // the 'reminders' permission category.
+  const remindersStore = systemState.remindersStore ||
+    (systemState.remindersStore = new RemindersStore(
+      commandOptions.remindersPath ? { filePath: commandOptions.remindersPath } : {}
+    ));
+
   app.get('/api/music', validateApiKey, async (req, res) => {
     try {
       res.json(await musicLibrary.list(req.query.refresh === '1'));
@@ -552,6 +562,7 @@ export function initAPI(app, systemState) {
         themeManager,
         layoutManager,
         network,
+        reminders: remindersStore,
         hardware: systemState.hardware || null,
         aiInfo: systemState.ai?.getInfo?.() || null,
         homeDir: commandOptions.homeDir,
@@ -660,6 +671,25 @@ export function initAPI(app, systemState) {
     }
   }
 
+  // First-run bootstrap is open so the owner can set a first key,
+  // but that window must not let a local/LAN caller enable power
+  // or run confirmation-required commands before any credential
+  // exists. Those stay locked until setup completes.
+  async function isBootstrap() {
+    return !(await hasAnyKey()) && !setupCompleted();
+  }
+  async function bootstrapCommandRefusal(commandId, source) {
+    const command = typeof commandId === 'string' ? getCommand(commandId) : null;
+    if (!command || !commandRequiresConfirmation(command)) return null;
+    if (!(await isBootstrap())) return null;
+    return commandService.recordRefusal(
+      command.id,
+      source,
+      'That kind of command stays locked until first-run setup is finished and a key is set — nothing was run.',
+      'Bootstrap-locked command refused.'
+    );
+  }
+
   // AI chat endpoint with system customization and multi-key support
   app.post('/api/chat', validateApiKey, async (req, res) => {
     const { message, apiKey, keyId, context, source: rawSource } = req.body || {};
@@ -699,7 +729,31 @@ export function initAPI(app, systemState) {
       // creation is a dashboard-category command: with that category
       // off in Permissions, the AI must not do it (the owner's own
       // manual controls are unaffected).
+      // Multi-clause messages must not silently partially execute:
+      // "make it dark and shut down" used to apply the theme and
+      // drop the power clause without a word.
       const panelReq = parsePanelRequest(message);
+      const restylePeek = panelReq ? null : parseRestyle(message);
+      if ((panelReq || restylePeek) &&
+          (/\b(?:and|then)\b[^.!?]*\b(?:shut ?down|restart|reboot|lock|open (?:the )?calculator|open (?:the )?terminal|play music|pause|scan wifi|connect to)\b/i.test(message) ||
+           /^\s*(?:please )?(?:shut ?down|restart|reboot|lock)\b[^.!?]*\b(?:and|then)\b/i.test(message))) {
+        const command = commandService.recordRefusal(
+          'dashboard-apply-theme', source,
+          'That message asks for two things at once, so I did neither — ask for one at a time and I will do each properly.',
+          'Multi-clause command refused.'
+        );
+        return res.json({
+          response: {
+            text: command.message,
+            type: 'command',
+            applied: false,
+            command,
+            backend: 'local',
+            mode: aiModel?.getInfo?.().mode || 'hybrid',
+            scrubbed: false
+          }
+        });
+      }
       if (panelReq) {
         const gate = commandService.dashboardGate('dashboard-create-panel', source);
         if (gate) {
@@ -805,15 +859,26 @@ export function initAPI(app, systemState) {
           gamesForIntent = scan.games;
         } catch { /* keep the last scan */ }
       }
-      const intent = parseCommandIntent(message, { games: gamesForIntent });
+      let tracksForIntent = [];
+      if (/^\s*(?:hey[,! ]+)?(?:please )?(?:can you )?play\b/i.test(message)) {
+        try { tracksForIntent = (await musicLibrary.list(false)).tracks || []; } catch { /* no tracks */ }
+      }
+      const intent = parseCommandIntent(message, {
+        games: gamesForIntent,
+        tracks: tracksForIntent,
+        reminders: remindersStore.list()
+      });
       if (intent) {
-        const outcome = intent.refused
-          ? commandService.recordRefusal('launch-game', source, intent.refused)
+        const bootstrapRefusal = intent.refused
+          ? null
+          : await bootstrapCommandRefusal(intent.commandId, source);
+        const outcome = bootstrapRefusal || (intent.refused
+          ? commandService.recordRefusal(intent.commandId || 'launch-game', source, intent.refused)
           : await commandService.execute({
             commandId: intent.commandId,
             args: intent.args,
             source
-          });
+          }));
         const text = outcome.status === 'confirmation-required'
           ? `${outcome.message} (The confirmation expires in about 2 minutes — ignoring it does nothing.)`
           : outcome.message;
@@ -1164,14 +1229,19 @@ export function initAPI(app, systemState) {
     });
   });
 
-  app.post('/api/permissions', validateApiKey, (req, res) => {
+  app.post('/api/permissions', validateApiKey, async (req, res) => {
     const { category, enabled } = req.body || {};
     if (typeof category !== 'string' || typeof enabled !== 'boolean') {
       return res.status(400).json({ error: 'category (string) and enabled (boolean) are required' });
     }
+    if (category === 'power' && enabled === true && await isBootstrap()) {
+      return res.status(403).json({
+        error: 'Power stays off until first-run setup is finished and a key is set'
+      });
+    }
     let categories;
     try {
-      categories = commandService.permissions.setEnabled(category, enabled);
+      categories = commandService.setPermissionEnabled(category, enabled);
     } catch {
       return res.status(500).json({ error: 'Could not save permissions on this machine' });
     }
@@ -1183,6 +1253,11 @@ export function initAPI(app, systemState) {
 
   app.post('/api/commands/execute', validateApiKey, async (req, res) => {
     const { commandId, args, source } = req.body || {};
+    const bootstrapRefusal = await bootstrapCommandRefusal(
+      commandId,
+      source === undefined ? 'button' : source
+    );
+    if (bootstrapRefusal) return res.json(bootstrapRefusal);
     // A direct API call with no source is a dashboard button; an
     // explicitly wrong source is refused by the service.
     const outcome = await commandService.execute({
@@ -1195,8 +1270,49 @@ export function initAPI(app, systemState) {
 
   app.post('/api/commands/confirm', validateApiKey, async (req, res) => {
     const { confirmationToken, commandId } = req.body || {};
+    if (await isBootstrap()) {
+      return res.json(commandService.recordRefusal(
+        typeof commandId === 'string' && getCommand(commandId) ? commandId : 'unknown',
+        'button',
+        'Confirmations stay locked until first-run setup is finished and a key is set — nothing was run.',
+        'Bootstrap-locked confirmation refused.'
+      ));
+    }
     const outcome = await commandService.confirm({ confirmationToken, commandId });
     res.json(outcome);
+  });
+
+  // ---- Reminders (manual dashboard controls) ----
+  // Authenticated; reminder text is personal data, so the list is
+  // a sensitive read. These are the owner's own controls, so the
+  // AI 'reminders' permission category does not gate them (same
+  // rule as manual theme/WiFi/game controls).
+  app.get('/api/reminders', validateApiKey, (req, res) => {
+    res.json({ reminders: remindersStore.list() });
+  });
+
+  app.post('/api/reminders', validateApiKey, (req, res) => {
+    const { text, delayMs, dueAt } = req.body || {};
+    const outcome = remindersStore.create({ text, delayMs, dueAt });
+    if (outcome.error) return res.status(400).json({ error: outcome.error });
+    return res.status(201).json({ reminder: outcome.reminder });
+  });
+
+  app.post('/api/reminders/:id/done', validateApiKey, (req, res) => {
+    const done = req.body?.done;
+    if (typeof done !== 'boolean') {
+      return res.status(400).json({ error: 'done (boolean) is required' });
+    }
+    const reminder = remindersStore.setDone(req.params.id, done);
+    if (!reminder) return res.status(404).json({ error: 'Reminder not found' });
+    return res.json({ reminder });
+  });
+
+  app.delete('/api/reminders/:id', validateApiKey, (req, res) => {
+    if (!remindersStore.remove(req.params.id)) {
+      return res.status(404).json({ error: 'Reminder not found' });
+    }
+    return res.json({ message: 'Reminder deleted' });
   });
 
   // Health check — open, minimal: no uptime/process detail.
