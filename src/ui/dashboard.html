@@ -128,6 +128,37 @@
         .chat-input { display: flex; gap: 10px; margin-top: auto; }
         .chat-input input { flex: 1; min-width: 0; }
 
+
+        /* API Keys widget */
+        .keys-help { color: var(--theme-muted, #94a3b8); font-size: 0.9rem; line-height: 1.5; margin-bottom: 12px; }
+        .keys-help a { color: var(--theme-accent, #3b82f6); }
+        .keys-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .keys-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--theme-muted, #94a3b8); min-width: 0; }
+        .keys-form input, .keys-form select { width: 100%; min-width: 0; padding: 10px; }
+        .keys-form .keys-wide { grid-column: 1 / -1; }
+        .keys-form .btn { grid-column: 1 / -1; padding: 12px; }
+        .keys-status { margin-top: 10px; font-size: 0.92rem; line-height: 1.45; min-height: 1.2em; }
+        .keys-status.error { color: #f87171; }
+        .keys-status.ok { color: #34d399; }
+        .keys-section { margin-top: 16px; }
+        .keys-section h3 { font-size: 0.95rem; margin-bottom: 8px; }
+        .keys-rotation, .keys-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+        .keys-rotation li, .keys-item {
+            background: var(--theme-inset, rgba(0,0,0,0.2)); border: 1px solid var(--theme-border, transparent);
+            border-radius: 8px; padding: 10px 12px; font-size: 0.92rem; line-height: 1.45; overflow-wrap: anywhere;
+        }
+        .keys-item { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+        .keys-item .keys-actions { display: flex; gap: 6px; flex: none; }
+        .keys-item .keys-actions button, .keys-unlock button {
+            background: var(--theme-inset, transparent); border: 1px solid var(--theme-border, rgba(255,255,255,0.2));
+            color: var(--theme-text, #fff); border-radius: 6px; cursor: pointer; padding: 8px 12px; min-height: 40px; font-size: 0.9rem;
+        }
+        .keys-item .keys-actions button:hover, .keys-unlock button:hover { border-color: var(--theme-accent, #3b82f6); }
+        .keys-unlock { display: none; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+        .keys-unlock.visible { display: flex; }
+        .keys-unlock input { flex: 1; min-width: 160px; padding: 10px; }
+        @media (max-width: 560px) { .keys-form { grid-template-columns: 1fr; } }
+
         .clock-big { font-size: 2.2rem; font-weight: bold; }
         .muted { color: var(--theme-muted, #94a3b8); }
         .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: var(--theme-gap, 16px); }
@@ -432,11 +463,274 @@
                         <p>Status: <span id="wifiConnected">Not connected</span></p>
                         <p>SSID: <span id="wifiSSID">-</span></p>
                         <button class="btn" id="scanWiFi" style="margin-top: 10px;">Scan Networks</button>`);
+                case 'apikeys': {
+                    const card = widgetCard(id, 'API Keys', `
+                        <p class="keys-help">Add a cloud AI key and the OS shuffles through your keys and
+                        free models automatically, picking the best one that works, then falls back to local
+                        Ollama. Free keys, no card: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter</a>
+                        or <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq</a>.
+                        Keys are stored <strong>encrypted on this PC only</strong> and are never shown again after you save them.</p>
+                        <form class="keys-form" id="keysForm" autocomplete="off">
+                            <label>Provider
+                                <select id="keysProvider">
+                                    <option value="openrouter">OpenRouter — free</option>
+                                    <option value="groq">Groq — free</option>
+                                    <option value="openai">OpenAI</option>
+                                    <option value="custom">Custom endpoint</option>
+                                </select>
+                            </label>
+                            <label>Priority (higher tried sooner)
+                                <input type="number" id="keysPriority" value="5" min="1" max="10" step="1">
+                            </label>
+                            <label class="keys-wide">API URL
+                                <input type="url" id="keysApiUrl" value="https://openrouter.ai/api/v1" spellcheck="false">
+                            </label>
+                            <label class="keys-wide" id="keysModelRow" style="display:none;">Model name (the model id your endpoint serves)
+                                <input type="text" id="keysModel" placeholder="e.g. llama-3.3-70b" spellcheck="false">
+                            </label>
+                            <label class="keys-wide">API key
+                                <input type="password" id="keysKey" placeholder="Paste your key (never shown again)" autocomplete="new-password" spellcheck="false">
+                            </label>
+                            <button class="btn" type="submit" id="keysAddBtn">Save key to encrypted vault</button>
+                        </form>
+                        <div class="keys-unlock" id="keysUnlock">
+                            <input type="password" id="keysUnlockKey" placeholder="Paste one of your saved keys to unlock managing keys" autocomplete="off" spellcheck="false">
+                            <button type="button" id="keysUnlockBtn">Unlock</button>
+                        </div>
+                        <p class="keys-status" id="keysStatus" aria-live="polite"></p>
+                        <div class="keys-section">
+                            <h3>Rotation — tried in this order</h3>
+                            <ol class="keys-rotation" id="keysRotation"><li>Checking…</li></ol>
+                        </div>
+                        <div class="keys-section">
+                            <h3>Saved keys</h3>
+                            <ul class="keys-list" id="keysList"><li class="keys-item">Checking…</li></ul>
+                        </div>`);
+                    wireApiKeysWidget(card);
+                    return card;
+                }
                 case 'music':
                     return widgetCard(id, 'Music', `<p class="muted">Nothing playing. Connect your music player here — this widget is a placeholder for now.</p>`);
                 default:
                     return widgetCard(id, widgetDefs[id]?.name || id, `<p class="muted">Unknown widget.</p>`);
             }
+        }
+
+        // --- API Keys widget --------------------------------------
+        // Provider keys go straight from the password field to
+        // POST /api/keys on this PC and into the encrypted vault.
+        // They are never rendered back, never put in localStorage,
+        // never in a URL, and the form field is cleared on submit.
+        // After the first key exists the backend requires auth for
+        // key management; the unlock key (or the key just saved) is
+        // kept only in this in-memory variable until reload, and is
+        // only ever sent to the /api/keys endpoints on this PC.
+        let keysAuthKey = '';
+        const KEYS_PROVIDER_URLS = {
+            openrouter: 'https://openrouter.ai/api/v1',
+            groq: 'https://api.groq.com/openai/v1',
+            openai: 'https://api.openai.com/v1',
+            custom: ''
+        };
+
+        function keysApi(path, options = {}) {
+            const auth = keysAuthKey || API_KEY;
+            const hdrs = { ...headers, ...(options.headers || {}) };
+            if (auth) hdrs['x-api-key'] = auth;
+            return fetch(`${BASE_URL}${path}`, { ...options, headers: hdrs }).then(async (r) => {
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) {
+                    const err = new Error(data.error || `Request failed: ${r.status}`);
+                    err.status = r.status;
+                    throw err;
+                }
+                return data;
+            });
+        }
+
+        function setKeysStatus(text, kind) {
+            const el = document.getElementById('keysStatus');
+            if (!el) return;
+            el.textContent = text;
+            el.className = `keys-status${kind ? ` ${kind}` : ''}`;
+        }
+
+        function keysAuthMessage() {
+            const unlock = document.getElementById('keysUnlock');
+            if (unlock) unlock.classList.add('visible');
+            setKeysStatus('Keys are already saved, so managing them needs unlocking: paste one of your saved keys above. It is only kept in memory until you reload — never stored in the browser.', 'error');
+        }
+
+        async function loadApiKeys() {
+            const list = document.getElementById('keysList');
+            const rotation = document.getElementById('keysRotation');
+            if (!list || !rotation) return;
+            const [keysRes, statusRes] = await Promise.allSettled([keysApi('/keys'), api('/ai/status')]);
+
+            // Rotation order from /api/ai/status (names only, no keys).
+            rotation.innerHTML = '';
+            const providers = statusRes.status === 'fulfilled' ? (statusRes.value.cloudProviders || []) : [];
+            if (providers.length === 0) {
+                const li = document.createElement('li');
+                li.textContent = 'No cloud keys yet — answers come from local Ollama, or the labelled demo (mock) if Ollama is off. Add a free key above and it joins the rotation automatically.';
+                rotation.appendChild(li);
+            } else {
+                providers.forEach((p, i) => {
+                    const li = document.createElement('li');
+                    li.textContent = `${i + 1}. ${p.provider} — ${p.model}${i === 0 ? ' (tried first)' : ''}${p.available === false ? ' — cooling down after a rate limit, skipped for now' : ''}`;
+                    rotation.appendChild(li);
+                });
+                const li = document.createElement('li');
+                li.textContent = 'Then local Ollama, then the labelled demo (mock).';
+                rotation.appendChild(li);
+            }
+
+            list.innerHTML = '';
+            if (keysRes.status === 'rejected') {
+                const li = document.createElement('li');
+                li.className = 'keys-item';
+                if (keysRes.reason.status === 401) {
+                    li.textContent = 'Saved keys are locked until you unlock above.';
+                    keysAuthMessage();
+                } else {
+                    li.textContent = `Could not load saved keys: ${keysRes.reason.message}`;
+                }
+                list.appendChild(li);
+                return;
+            }
+            const keys = keysRes.value.keys || [];
+            if (keys.length === 0) {
+                const li = document.createElement('li');
+                li.className = 'keys-item';
+                li.textContent = 'No keys saved yet. Your first key can be added right here — no terminal needed.';
+                list.appendChild(li);
+                return;
+            }
+            keys.forEach((k) => {
+                const li = document.createElement('li');
+                li.className = 'keys-item';
+                const info = document.createElement('div');
+                const title = document.createElement('strong');
+                title.textContent = k.provider;
+                info.appendChild(title);
+                const detail = document.createElement('div');
+                detail.className = 'muted';
+                detail.textContent = `${k.apiUrl || ''}${k.model ? ` · model ${k.model}` : ''} · priority ${k.priority ?? 5}${k.enabled === false ? ' · disabled' : ''} · key hidden in encrypted vault`;
+                info.appendChild(detail);
+                const actions = document.createElement('div');
+                actions.className = 'keys-actions';
+                const testBtn = document.createElement('button');
+                testBtn.type = 'button';
+                testBtn.textContent = 'Test';
+                testBtn.addEventListener('click', async () => {
+                    testBtn.disabled = true;
+                    setKeysStatus(`Testing your ${k.provider} key…`);
+                    try {
+                        const result = await keysApi(`/keys/${encodeURIComponent(k.id)}/test`, { method: 'POST', body: JSON.stringify({}) });
+                        if (result.success) {
+                            setKeysStatus(`Your ${k.provider} key works (provider answered OK).`, 'ok');
+                        } else {
+                            setKeysStatus(`Your ${k.provider} key did not pass: ${result.error || `provider answered ${result.status || 'an error'}`}. Check the key and API URL, or remove it and add it again.`, 'error');
+                        }
+                    } catch (e) {
+                        if (e.status === 401) keysAuthMessage();
+                        else setKeysStatus(`Could not test that key: ${e.message}`, 'error');
+                    } finally {
+                        testBtn.disabled = false;
+                    }
+                });
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.textContent = 'Remove';
+                removeBtn.addEventListener('click', async () => {
+                    if (!confirm(`Remove your saved ${k.provider} key from the encrypted vault?`)) return;
+                    removeBtn.disabled = true;
+                    try {
+                        await keysApi(`/keys/${encodeURIComponent(k.id)}`, { method: 'DELETE', body: JSON.stringify({}) });
+                        setKeysStatus(`Removed your ${k.provider} key.`, 'ok');
+                        await loadApiKeys();
+                        void loadHardwareInfo().then(schedulePackMasonry);
+                    } catch (e) {
+                        if (e.status === 401) keysAuthMessage();
+                        else setKeysStatus(`Could not remove that key: ${e.message}`, 'error');
+                        removeBtn.disabled = false;
+                    }
+                });
+                actions.appendChild(testBtn);
+                actions.appendChild(removeBtn);
+                li.appendChild(info);
+                li.appendChild(actions);
+                list.appendChild(li);
+            });
+            schedulePackMasonry();
+        }
+
+        function wireApiKeysWidget(card) {
+            const provider = card.querySelector('#keysProvider');
+            const apiUrl = card.querySelector('#keysApiUrl');
+            const modelRow = card.querySelector('#keysModelRow');
+            provider.addEventListener('change', () => {
+                apiUrl.value = KEYS_PROVIDER_URLS[provider.value] || '';
+                apiUrl.placeholder = provider.value === 'custom' ? 'https://your-endpoint.example/v1' : '';
+                modelRow.style.display = provider.value === 'custom' ? '' : 'none';
+            });
+            card.querySelector('#keysUnlockBtn').addEventListener('click', async () => {
+                const input = card.querySelector('#keysUnlockKey');
+                keysAuthKey = input.value.trim();
+                input.value = '';
+                if (!keysAuthKey) return;
+                setKeysStatus('Unlocking…');
+                await loadApiKeys();
+                const list = document.getElementById('keysList');
+                if (list && !list.textContent.includes('locked')) {
+                    document.getElementById('keysUnlock')?.classList.remove('visible');
+                    setKeysStatus('Unlocked for this session. Reloading the page locks key management again.', 'ok');
+                }
+            });
+            card.querySelector('#keysForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const keyInput = card.querySelector('#keysKey');
+                const key = keyInput.value.trim();
+                const payload = {
+                    provider: provider.value,
+                    key,
+                    apiUrl: apiUrl.value.trim(),
+                    priority: Number(card.querySelector('#keysPriority').value) || 5
+                };
+                if (provider.value === 'custom') payload.model = card.querySelector('#keysModel').value.trim();
+                // Clear the field immediately — the key is never left
+                // sitting in the page, whatever happens next.
+                keyInput.value = '';
+                if (key.length < 10) {
+                    setKeysStatus('That key looks too short — paste the full key from your provider.', 'error');
+                    return;
+                }
+                if (!payload.apiUrl) {
+                    setKeysStatus('Add the API URL for this provider.', 'error');
+                    return;
+                }
+                if (provider.value === 'custom' && !payload.model) {
+                    setKeysStatus('Custom providers need a model name — the model id your endpoint serves.', 'error');
+                    return;
+                }
+                const btn = card.querySelector('#keysAddBtn');
+                btn.disabled = true;
+                setKeysStatus('Saving key to the encrypted vault…');
+                try {
+                    await keysApi('/keys', { method: 'POST', body: JSON.stringify(payload) });
+                    // Keep managing keys working this session without
+                    // storing anything: in-memory only, gone on reload.
+                    keysAuthKey = key;
+                    setKeysStatus(`Saved your ${payload.provider} key to the encrypted vault. It is in the rotation now — no restart needed.`, 'ok');
+                    await loadApiKeys();
+                    void loadHardwareInfo().then(schedulePackMasonry);
+                } catch (err) {
+                    if (err.status === 401) keysAuthMessage();
+                    else setKeysStatus(`Could not save that key: ${err.message}`, 'error');
+                } finally {
+                    btn.disabled = false;
+                }
+            });
         }
 
         function escapeHtml(s) {
@@ -466,9 +760,17 @@
             const dot = document.getElementById('aiStatusDot');
             const label = document.getElementById('aiStatusLabel');
             if (ai.status === 'fulfilled') {
-                const { backend, model, cloudModel, cloudProvider } = ai.value;
+                const { backend, model, cloudModel, cloudProvider, cloudConfigured } = ai.value;
                 const modelName = backend === 'cloud' ? (cloudModel || model) : model;
-                if (backend === 'mock') {
+                if (backend === 'mock' && cloudConfigured) {
+                    // Local engine is mock, but a cloud key is saved:
+                    // chat goes through the rotation, so say that.
+                    set('modelScore', cloudModel || modelName || 'Cloud model');
+                    set('aiReady', `Cloud${cloudProvider ? ` (${cloudProvider})` : ''}`);
+                    if (dot) dot.className = 'status-dot';
+                    if (label) label.textContent = 'Cloud AI ready';
+                    set('statsNote', 'Cloud key saved — chat shuffles through your keys/models in rotation order, then falls back to local. Hardware score combines CPU, RAM and GPU.');
+                } else if (backend === 'mock') {
                     // Honest demo state: no real model is answering yet.
                     set('modelScore', modelName ? `${modelName} (mock)` : 'None connected');
                     set('aiReady', 'Demo (mock)');
@@ -559,7 +861,8 @@
                     { id: 'stats', size: 'medium' },
                     { id: 'apps', size: 'medium' },
                     { id: 'wifi', size: 'small' },
-                    { id: 'music', size: 'medium' }
+                    { id: 'music', size: 'medium' },
+                    { id: 'apikeys', size: 'large' }
                 ] };
                 widgetDefs = {};
                 renderWidgets();
@@ -567,6 +870,7 @@
             void loadHardwareInfo().then(schedulePackMasonry);
             void loadPresets().then(schedulePackMasonry);
             void loadWiFiStatus().then(schedulePackMasonry);
+            void loadApiKeys().then(schedulePackMasonry);
             tickClock();
             wireStaticButtons();
         }

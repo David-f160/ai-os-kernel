@@ -224,7 +224,7 @@ test('button actions flip the setting they claim to flip', () => {
   result = runPanelAction({ type: 'reset-layout' }, context);
   assert.equal(result.success, true);
   assert.equal(themeManager.getCurrentTheme().id, 'minimal-dark');
-  assert.deepEqual(layoutManager.getLayout().widgets.map((w) => w.id), ['games', 'clock', 'chat', 'stats', 'apps', 'wifi', 'music']);
+  assert.deepEqual(layoutManager.getLayout().widgets.map((w) => w.id), ['games', 'clock', 'chat', 'stats', 'apps', 'wifi', 'music', 'apikeys']);
 });
 
 test('button actions: minimal preset keeps only chat and clock', () => {

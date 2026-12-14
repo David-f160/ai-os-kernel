@@ -55,7 +55,7 @@ describe('Dashboard startup regression', () => {
     // mirrors the full default layout, games/clock/music included.
     assert.doesNotMatch(html, /`r`n/);
     assert.match(html, /\.grid \{ display: grid;/);
-    for (const id of ['games', 'clock', 'chat', 'stats', 'apps', 'wifi', 'music']) {
+    for (const id of ['games', 'clock', 'chat', 'stats', 'apps', 'wifi', 'music', 'apikeys']) {
       assert.match(html, new RegExp(`\\{ id: '${id}', size: '[a-z]+' \\}`));
     }
     // Visual-fix regressions (2026-12-14 screenshots): widgets must

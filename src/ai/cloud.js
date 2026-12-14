@@ -34,9 +34,10 @@ const OPENROUTER_REFERER = 'https://github.com/David-f160/ai-os-kernel';
 const OPENROUTER_TITLE = 'AI OS Kernel';
 
 export function isCloudCompatibleProvider(provider) {
-  // Among the providers in PROVIDERS, only OpenAI, OpenRouter and
-  // Groq speak the /chat/completions protocol this client implements.
-  return provider === 'openai' || provider === 'openrouter' || provider === 'groq';
+  // Among the providers in PROVIDERS, only OpenAI, OpenRouter, Groq
+  // and user-defined custom endpoints speak the /chat/completions
+  // protocol this client implements.
+  return provider === 'openai' || provider === 'openrouter' || provider === 'groq' || provider === 'custom';
 }
 
 /** Highest-scored model for a provider (used when no model is stored). */

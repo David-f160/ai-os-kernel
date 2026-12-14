@@ -144,6 +144,19 @@ export AI_OS_MODE=hybrid   # default; or local, or cloud
 
 ### Adding a cloud key
 
+**Easiest: the API Keys widget on the dashboard.** Pick a provider
+(OpenRouter, Groq, OpenAI, or a custom OpenAI-compatible endpoint),
+paste the key into the password field, and save — it goes into the
+encrypted vault (`configs/keys.enc`), is never shown again, and
+joins the rotation immediately. The widget also shows the rotation
+order, and lets you test or remove saved keys. It is in the default
+layout (last widget); if your saved layout predates it, add it with
+**Add a widget → API Keys**. After the first key is saved, managing
+keys asks you to unlock by pasting one of your saved keys — it is
+kept only in memory until you reload, never stored in the browser.
+
+Curl works too, as an alternative:
+
 ```bash
 # Once the kernel is running (first key is open on a fresh install;
 # after that, adding keys requires auth — see POST /api/key)
@@ -153,8 +166,9 @@ curl -X POST http://localhost:3000/api/keys \
 ```
 
 Only OpenAI-compatible providers can be used for cloud chat
-(currently `openai` and `openrouter` — Anthropic, Google and Bedrock
-use different request formats, so their keys are never picked for
+(`openrouter`, `groq`, `openai`, and `custom` endpoints you point at
+your own API URL + model name — Anthropic, Google and Bedrock use
+different request formats, so their keys are never picked for
 cloud chat).
 The key is stored encrypted (AES-256-GCM, see Security setup) and is
 only ever sent as a Bearer header to that provider. A key added while

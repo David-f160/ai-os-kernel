@@ -82,6 +82,14 @@ export const PROVIDERS = {
       'gemini-pro': { maxTokens: 32000, score: 130 }
     }
   },
+  custom: {
+    // Any other OpenAI-compatible endpoint. No fixed baseURL or model
+    // list — the user supplies both when adding the key, and the
+    // stored model is what cloud chat uses.
+    name: 'Custom (OpenAI-compatible)',
+    baseURL: '',
+    models: {}
+  },
   bedrock: {
     name: 'AWS Bedrock',
     baseURL: 'https://bedrock.amazonaws.com',
@@ -208,7 +216,10 @@ export class KeyManager {
       createdAt: new Date().toISOString(),
       lastUsed: null,
       enabled: true,
-      priority: keyData.priority || 5
+      priority: keyData.priority || 5,
+      // Optional model override (required for custom providers,
+      // whose model list is empty). Not a secret.
+      model: typeof keyData.model === 'string' && keyData.model.trim() ? keyData.model.trim() : null
     };
 
     this.keys.push(keyEntry);

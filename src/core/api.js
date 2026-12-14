@@ -591,7 +591,8 @@ export function initAPI(app, systemState) {
         createdAt: k.createdAt,
         lastUsed: k.lastUsed,
         enabled: k.enabled,
-        priority: k.priority
+        priority: k.priority,
+        model: k.model || null
         // Note: key is NOT returned - encrypted storage only
       }))
     });
@@ -601,7 +602,7 @@ export function initAPI(app, systemState) {
   // the caller must authenticate (the auth key goes in `apiKey`, the new
   // key being added goes in `key`).
   app.post('/api/keys', requireAuthOnceConfigured, async (req, res) => {
-    const { provider, key, apiUrl, priority } = req.body;
+    const { provider, key, apiUrl, priority, model } = req.body;
 
     if (!provider || !Object.keys(PROVIDERS).includes(provider)) {
       return res.status(400).json({ error: 'Invalid provider', providers: Object.keys(PROVIDERS) });
@@ -617,6 +618,9 @@ export function initAPI(app, systemState) {
     } catch {
       return res.status(400).json({ error: 'apiUrl must be a valid URL' });
     }
+    if (provider === 'custom' && (typeof model !== 'string' || !model.trim())) {
+      return res.status(400).json({ error: 'Custom providers need a model name (the model id your endpoint serves)' });
+    }
 
     if (!systemState.keyManager?.initialized) {
       return res.status(404).json({ error: 'Multi-key manager not available' });
@@ -627,7 +631,8 @@ export function initAPI(app, systemState) {
         provider,
         key,
         apiUrl,
-        priority: priority || 5
+        priority: priority || 5,
+        model: typeof model === 'string' ? model : undefined
       });
 
       // A newly added key takes effect immediately — refresh the hybrid

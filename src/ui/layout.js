@@ -18,7 +18,8 @@ export const WIDGETS = {
   music: { id: 'music', name: 'Music', description: 'Now-playing placeholder — wire it to your player later', defaultSize: 'medium' },
   stats: { id: 'stats', name: 'System Stats', description: 'Hardware info: CPU, RAM, model, AI readiness', defaultSize: 'medium' },
   apps: { id: 'apps', name: 'Apps', description: 'Quick presets: coding, gaming, media, and more', defaultSize: 'medium' },
-  wifi: { id: 'wifi', name: 'WiFi', description: 'WiFi status and network scan', defaultSize: 'small' }
+  wifi: { id: 'wifi', name: 'WiFi', description: 'WiFi status and network scan', defaultSize: 'small' },
+  apikeys: { id: 'apikeys', name: 'API Keys', description: 'Add cloud AI keys (OpenRouter, Groq, OpenAI, custom) — stored encrypted on this PC, rotation picks the best working model', defaultSize: 'large' }
 };
 
 export const WIDGET_SIZES = ['small', 'medium', 'large', 'wide'];
@@ -33,7 +34,12 @@ export function defaultLayout() {
       { id: 'stats', size: 'medium' },
       { id: 'apps', size: 'medium' },
       { id: 'wifi', size: 'small' },
-      { id: 'music', size: 'medium' }
+      { id: 'music', size: 'medium' },
+      // Last by default: key setup matters, but the dashboard is a
+      // home screen first, not a settings page. Removable/re-addable
+      // like every widget; existing saved layouts just gain it in
+      // the Add-a-widget list.
+      { id: 'apikeys', size: 'large' }
     ]
   };
 }
