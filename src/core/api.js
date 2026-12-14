@@ -9,6 +9,7 @@
  */
 
 import express from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { personalize, PRESETS } from '../personalization/personalizer.js';
@@ -24,8 +25,24 @@ import { scanGames, launchGame } from '../games/games.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+function secretEquals(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ba = Buffer.from(a); const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
 export function initAPI(app, systemState) {
-  app.use(express.json());
+  app.use(express.json({ limit: '256kb' }));
+  // Body-parser failures (malformed JSON, oversized payload) must be
+  // clean JSON errors — never Express's HTML stack-trace page, which
+  // leaks local file paths.
+  app.use((err, req, res, next) => {
+    if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large' || err instanceof SyntaxError)) {
+      const status = err.type === 'entity.too.large' ? 413 : 400;
+      return res.status(status).json({ error: status === 413 ? 'Request body too large' : 'Malformed JSON body' });
+    }
+    return next(err);
+  });
 
   // Customization managers — the kernel creates them; if this API is
   // started standalone, fall back to fresh instances so the endpoints
@@ -136,6 +153,10 @@ export function initAPI(app, systemState) {
   async function hasAnyKey() {
     if (systemState.apiKey) return true;
     if (systemState.keyManager?.initialized) {
+      // Metadata count only — no need to decrypt every key per request.
+      if (typeof systemState.keyManager.hasKeys === 'function') {
+        return systemState.keyManager.hasKeys();
+      }
       const keys = await systemState.keyManager.getAllKeys();
       return keys.length > 0;
     }
@@ -168,20 +189,20 @@ export function initAPI(app, systemState) {
     // Single key mode (backward compatible) — a match passes; otherwise
     // fall through to the multi-key check instead of rejecting outright,
     // so a valid multi-key still works when a single key is also set.
-    if (!keyId && systemState.apiKey && apiKey === systemState.apiKey) {
+    if (!keyId && systemState.apiKey && secretEquals(apiKey, systemState.apiKey)) {
       return next();
     }
 
     // Multi-key mode
     if (systemState.keyManager?.initialized) {
       const keys = await systemState.keyManager.getAllKeys();
-      const validKey = keys.find(k => k.id === keyId && k.key === apiKey && k.enabled);
+      const validKey = keys.find(k => k.id === keyId && secretEquals(k.key, apiKey) && k.enabled);
       if (validKey) {
         return next();
       }
       // A key with no keyId matches any enabled key with that value
       if (!keyId) {
-        const anyMatch = keys.find(k => k.key === apiKey && k.enabled);
+        const anyMatch = keys.find(k => secretEquals(k.key, apiKey) && k.enabled);
         if (anyMatch) {
           return next();
         }
@@ -301,9 +322,13 @@ export function initAPI(app, systemState) {
 
         const personalizationResult = await personalize(message, context);
         response = {
-          text: `I've customized your computer based on your request: "${message}"`,
+          text: 'Here is a customization plan for that — heads up, it is a plan only and nothing on your computer was changed yet. For changes that apply right now, try "make it dark", "put my games on the front screen", or the theme/layout controls.',
           personalization: personalizationResult,
-          type: 'personalization'
+          type: 'personalization',
+          applied: false,
+          backend: 'local',
+          mode: aiModel?.getInfo?.().mode || 'hybrid',
+          scrubbed: false
         };
       } else {
         // Regular chat goes through the hybrid engine. It routes
@@ -311,8 +336,11 @@ export function initAPI(app, systemState) {
         // them local), so this handler must not second-guess it — and
         // must never send a prompt to the cloud directly.
         if (aiModel && aiModel.chat) {
-          const text = await aiModel.chat(message);
-          const meta = aiModel.lastResult || {};
+          // chatWithMeta keeps metadata per-call, so two overlapping
+          // chats cannot label each other's answers.
+          const { text, meta } = typeof aiModel.chatWithMeta === 'function'
+            ? await aiModel.chatWithMeta(message)
+            : { text: await aiModel.chat(message), meta: aiModel.lastResult || {} };
           response = {
             text,
             type: 'chat',
@@ -326,7 +354,11 @@ export function initAPI(app, systemState) {
             scrubbed: meta.scrubbed ?? false,
             // Routing reason, e.g. 'cloud-rate-limited' when the cloud
             // hit its free-tier limit and the answer came from local.
-            reason: meta.reason || null
+            reason: meta.reason || null,
+            // Honest auth-failure detail (kind/status/provider/model
+            // only — never upstream body or key material), e.g. when
+            // a provider answered 403 and local answered instead.
+            cloudError: meta.cloudError || null
           };
         } else {
           response = { text: 'AI model not available', type: 'error' };
@@ -343,9 +375,9 @@ export function initAPI(app, systemState) {
 
   // Apply preset configuration
   app.post('/api/preset/apply', validateApiKey, async (req, res) => {
-    const { preset } = req.body;
+    const { preset } = req.body || {};
 
-    if (!PRESETS[preset]) {
+    if (typeof preset !== 'string' || !Object.hasOwn(PRESETS, preset)) {
       return res.status(400).json({
         error: 'Invalid preset',
         availablePresets: Object.keys(PRESETS)
@@ -355,10 +387,19 @@ export function initAPI(app, systemState) {
     try {
       const config = PRESETS[preset];
       const result = await personalize(`Set up ${preset} environment`, config);
-
+      // The one part that can really apply today: the dashboard theme
+      // matching the preset. The rest stays an honest plan.
+      const themeId = preset === 'gaming' ? 'console'
+        : config.theme?.mode === 'light' ? 'light' : 'minimal-dark';
+      let appliedTheme = null;
+      try { appliedTheme = themeManager.applyTheme(themeId); } catch { /* theme optional */ }
       res.json({
-        message: `Applied ${config.name} preset`,
-        preset: preset,
+        message: appliedTheme
+          ? `Applied the ${appliedTheme.name} dashboard theme for the ${config.name} preset. The rest is a plan only — apps/services were not changed.`
+          : `${config.name} preset is a plan only — nothing was changed.`,
+        preset,
+        applied: Boolean(appliedTheme),
+        themeId: appliedTheme ? themeId : null,
         configuration: result
       });
     } catch (error) {
@@ -370,26 +411,35 @@ export function initAPI(app, systemState) {
   app.get('/api/presets', (req, res) => {
     res.json({
       presets: Object.keys(PRESETS).map(key => ({
-        name: key,
-        ...PRESETS[key]
+        ...PRESETS[key],
+        id: key
       }))
     });
   });
 
   // Direct desktop customization
   app.post('/api/desktop/customize', validateApiKey, async (req, res) => {
-    const { layout, apps, wallpaper } = req.body;
-
+    const { layout, apps, wallpaper } = req.body || {};
+    if (layout !== undefined && typeof layout !== 'string') {
+      return res.status(400).json({ error: 'layout must be a string' });
+    }
+    if (apps !== undefined && (!Array.isArray(apps) || apps.some((a) => typeof a !== 'string'))) {
+      return res.status(400).json({ error: 'apps must be an array of strings' });
+    }
+    if (wallpaper !== undefined && typeof wallpaper !== 'string') {
+      return res.status(400).json({ error: 'wallpaper must be a string' });
+    }
     try {
       const result = await personalize(
-        `Configure desktop with layout: ${layout}, apps: ${apps?.join(',')} background: ${wallpaper}`
+        `Configure desktop with layout: ${layout || ''}, apps: ${(apps || []).join(',')} background: ${wallpaper || ''}`
       );
-
       res.json({
-        message: 'Desktop customized',
-        layout,
-        apps,
-        wallpaper
+        message: 'Desktop customization plan generated — nothing was changed yet (plan only)',
+        applied: false,
+        layout: layout || null,
+        apps: apps || [],
+        wallpaper: wallpaper || null,
+        configuration: result
       });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -556,19 +606,24 @@ export function initAPI(app, systemState) {
   // requires proving the existing key — send it as `currentApiKey` (or the
   // x-api-key header) alongside the new key in `apiKey`.
   app.post('/api/key', async (req, res) => {
-    const { apiKey, currentApiKey } = req.body;
-    if (systemState.apiKey) {
+    const { apiKey, currentApiKey } = req.body || {};
+    // Proof of an existing credential is required whenever ANY key
+    // exists — single-key OR multi-key vault. (Previously only the
+    // single key was checked, so with only vault keys configured an
+    // unauthenticated caller could set their own single key and take
+    // over the API.)
+    if (await hasAnyKey()) {
       const presented = currentApiKey || req.headers['x-api-key'];
-      let proven = presented === systemState.apiKey;
+      let proven = secretEquals(presented, systemState.apiKey);
       if (!proven && systemState.keyManager?.initialized) {
         const keys = await systemState.keyManager.getAllKeys();
-        proven = keys.some(k => k.key === presented && k.enabled);
+        proven = keys.some(k => secretEquals(k.key, presented) && k.enabled);
       }
       if (!proven) {
         return res.status(401).json({ error: 'Current API key required to change the key' });
       }
     }
-    if (apiKey && apiKey.length > 10) {
+    if (typeof apiKey === 'string' && apiKey.length > 10) {
       systemState.apiKey = apiKey;
       res.json({ message: 'API key set successfully' });
     } else {
@@ -582,7 +637,9 @@ export function initAPI(app, systemState) {
       return res.status(404).json({ error: 'Multi-key manager not available' });
     }
 
-    const keys = await systemState.keyManager.getAllKeys();
+    const keys = typeof systemState.keyManager.listKeyMetadata === 'function'
+      ? systemState.keyManager.listKeyMetadata()
+      : await systemState.keyManager.getAllKeys();
     res.json({
       keys: keys.map(k => ({
         id: k.id,
@@ -631,7 +688,7 @@ export function initAPI(app, systemState) {
         provider,
         key,
         apiUrl,
-        priority: priority || 5,
+        priority: priority === undefined ? 5 : priority,
         model: typeof model === 'string' ? model : undefined
       });
 
@@ -645,7 +702,8 @@ export function initAPI(app, systemState) {
         provider
       });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      const isValidation = /must|Unknown provider|priority|apiUrl/i.test(error.message);
+      res.status(isValidation ? 400 : 500).json({ error: error.message });
     }
   });
 

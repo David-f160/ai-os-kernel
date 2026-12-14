@@ -6,7 +6,7 @@
  */
 
 import crypto from 'crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -101,6 +101,21 @@ export const PROVIDERS = {
   }
 };
 
+/**
+ * Write a file atomically with owner-only permissions: write a temp
+ * file in the same directory, then rename over the target. A crash or
+ * power loss mid-write can never leave a half-written vault behind,
+ * and permissions are enforced even if the target already existed
+ * with looser ones (writeFileSync mode only applies at creation).
+ */
+export function writeFileAtomic600(path, contents) {
+  const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, contents, { mode: 0o600 });
+  try { chmodSync(tmp, 0o600); } catch { /* Windows ACLs: best effort */ }
+  renameSync(tmp, path);
+  try { chmodSync(path, 0o600); } catch { /* Windows ACLs: best effort */ }
+}
+
 export class KeyManager {
   constructor(options = {}) {
     this.keysPath = options.keysPath || join(__dirname, '../..', 'configs', 'keys.enc');
@@ -108,6 +123,13 @@ export class KeyManager {
     this.keys = [];
     this.masterKey = null;
     this.initialized = false;
+    // Decrypted-entry cache, invalidated on every vault mutation.
+    // Decrypting is PBKDF2-100k per entry (~30ms of blocked event
+    // loop each); auth + chat would otherwise re-decrypt every key
+    // on every request, which is exactly the lag this OS must not
+    // add. The master key is already in memory, so cached plaintext
+    // does not widen the exposure beyond process memory itself.
+    this._decryptedCache = null;
   }
 
   /**
@@ -136,7 +158,7 @@ export class KeyManager {
     // Create config directory if needed
     const configDir = dirname(this.keysPath);
     if (!existsSync(configDir)) {
-      mkdirSync(configDir, { recursive: true });
+      mkdirSync(configDir, { recursive: true, mode: 0o700 });
     }
 
     // Load or generate master key
@@ -155,18 +177,30 @@ export class KeyManager {
   async _loadOrGenerateMasterKey() {
     const passphrase = process.env.AI_OS_MASTER_KEY;
     if (existsSync(this.masterKeyPath)) {
+      // An existing master key file that will not decrypt almost
+      // always means AI_OS_MASTER_KEY is wrong (or the file is from
+      // an old format). NEVER generate a replacement over it: that
+      // would orphan every key in keys.enc, and the next save would
+      // destroy the vault permanently. Refuse to boot instead, so
+      // the user can fix the passphrase and recover everything.
       try {
         const encrypted = readFileSync(this.masterKeyPath, 'utf8');
-        return this._decrypt(encrypted, passphrase);
+        return this._decrypt(encrypted.trim(), passphrase);
       } catch (e) {
-        console.error('[KeyManager] Failed to load master key (wrong AI_OS_MASTER_KEY or old format), generating new one');
+        throw new Error(
+          '[KeyManager] Could not decrypt configs/.master.key — AI_OS_MASTER_KEY is ' +
+          'probably wrong, or the file is corrupt/from an old format. Refusing to ' +
+          'overwrite it (that would permanently destroy your saved API keys). ' +
+          'Fix AI_OS_MASTER_KEY and restart; if you truly want to start over, ' +
+          'back up and delete configs/.master.key and configs/keys.enc yourself.'
+        );
       }
     }
 
-    // Generate new master key
+    // Generate new master key (first run only — no file existed)
     const newKey = crypto.randomBytes(32).toString('hex');
     const encrypted = this._encrypt(newKey, passphrase);
-    writeFileSync(this.masterKeyPath, encrypted);
+    writeFileAtomic600(this.masterKeyPath, encrypted);
 
     console.log('[KeyManager] Generated new master key (stored encrypted)');
     return newKey;
@@ -181,52 +215,119 @@ export class KeyManager {
       return;
     }
 
+    let parsed;
     try {
       const encrypted = readFileSync(this.keysPath, 'utf8');
-      const decrypted = this._decrypt(encrypted, this.masterKey);
-      this.keys = JSON.parse(decrypted);
+      const decrypted = this._decrypt(encrypted.trim(), this.masterKey);
+      parsed = JSON.parse(decrypted);
     } catch (e) {
-      console.error('[KeyManager] Failed to load keys:', e.message);
-      this.keys = [];
+      // Same rule as the master key: a vault that will not decrypt
+      // must never be silently treated as empty, because the next
+      // save would overwrite the recoverable original.
+      throw new Error(
+        '[KeyManager] Could not decrypt configs/keys.enc — wrong AI_OS_MASTER_KEY, ' +
+        'or the file is corrupt/from an old format. Refusing to start with an ' +
+        'empty vault and overwrite it. Fix AI_OS_MASTER_KEY and restart; if you ' +
+        'truly want to start over, back up and delete configs/keys.enc yourself.'
+      );
     }
+    if (!Array.isArray(parsed)) {
+      throw new Error('[KeyManager] configs/keys.enc did not contain a key list — refusing to overwrite it.');
+    }
+    this.keys = parsed;
   }
 
   /**
    * Save keys to disk (encrypted)
    */
   async _saveKeys() {
+    this._decryptedCache = null;
     const encrypted = this._encrypt(JSON.stringify(this.keys), this.masterKey);
-    // Restrict permissions on key file
-    writeFileSync(this.keysPath, encrypted, { mode: 0o600 });
+    writeFileAtomic600(this.keysPath, encrypted);
+  }
+
+  /** Number of stored keys, without decrypting any of them. */
+  hasKeys() {
+    return this.keys.length > 0;
+  }
+
+  /** Key metadata only (id/provider/priority/model) — no decryption. */
+  listKeyMetadata() {
+    return this.keys.map((k) => ({
+      id: k.id,
+      provider: k.provider,
+      apiUrl: k.apiUrl,
+      createdAt: k.createdAt,
+      lastUsed: k.lastUsed,
+      enabled: k.enabled,
+      priority: k.priority,
+      model: k.model || null
+    }));
   }
 
   /**
    * Add a new API key
    */
   async addKey(keyData) {
-    if (!keyData.provider || !keyData.key || !keyData.apiUrl) {
-      throw new Error('Key data must include provider, key, and apiUrl');
+    if (!keyData || typeof keyData.provider !== 'string' || !Object.hasOwn(PROVIDERS, keyData.provider)) {
+      throw new Error(`Unknown provider: ${keyData?.provider}`);
+    }
+    if (typeof keyData.key !== 'string' || keyData.key.length < 10) {
+      throw new Error('Key data must include a key string of at least 10 characters');
+    }
+    if (typeof keyData.apiUrl !== 'string' || !keyData.apiUrl.trim()) {
+      throw new Error('Key data must include apiUrl');
+    }
+    let parsedUrl;
+    try { parsedUrl = new URL(keyData.apiUrl); } catch { throw new Error('apiUrl must be a valid URL'); }
+    const isLoopback = ['localhost', '127.0.0.1', '::1'].includes(parsedUrl.hostname);
+    if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && isLoopback)) {
+      // A provider key must never travel over plaintext HTTP to a
+      // remote host, and non-HTTP schemes (file:, etc.) are nonsense
+      // for a chat endpoint. Local endpoints (Ollama-style custom
+      // servers on this PC) may use http on loopback.
+      throw new Error('apiUrl must use https (http is only allowed for localhost endpoints)');
+    }
+    if (parsedUrl.username || parsedUrl.password) {
+      throw new Error('apiUrl must not contain embedded credentials');
+    }
+    // Known providers are pinned to their official endpoint (a
+    // loopback URL is allowed for a local proxy/test server). A
+    // remote third-party URL for e.g. an OpenRouter key would send
+    // that key + prompts to whoever runs that host — use 'custom'
+    // for genuinely different endpoints.
+    const effectiveApiUrl = keyData.provider !== 'custom' && !isLoopback
+      ? PROVIDERS[keyData.provider].baseURL
+      : keyData.apiUrl;
+    const priority = keyData.priority === undefined || keyData.priority === null
+      ? 5
+      : Number(keyData.priority);
+    if (!Number.isFinite(priority)) {
+      throw new Error('priority must be a number');
     }
 
     const keyEntry = {
       id: crypto.randomUUID(),
       provider: keyData.provider,
       key: await this._encrypt(keyData.key, this.masterKey),
-      apiUrl: keyData.apiUrl,
+      apiUrl: effectiveApiUrl,
       createdAt: new Date().toISOString(),
       lastUsed: null,
       enabled: true,
-      priority: keyData.priority || 5,
+      priority: Math.max(-100, Math.min(100, Math.round(priority))),
       // Optional model override (required for custom providers,
       // whose model list is empty). Not a secret.
       model: typeof keyData.model === 'string' && keyData.model.trim() ? keyData.model.trim() : null
     };
 
-    this.keys.push(keyEntry);
-    // Sort by priority (highest first)
-    this.keys.sort((a, b) => b.priority - a.priority);
-
-    await this._saveKeys();
+    const before = this.keys;
+    this.keys = [...before, keyEntry].sort((a, b) => b.priority - a.priority);
+    try {
+      await this._saveKeys();
+    } catch (e) {
+      this.keys = before; // memory must match disk if the save failed
+      throw e;
+    }
     console.log('[KeyManager] Added key for provider:', keyData.provider);
     return keyEntry.id;
   }
@@ -240,8 +341,15 @@ export class KeyManager {
       throw new Error('Key not found');
     }
 
-    const removed = this.keys.splice(index, 1)[0];
-    await this._saveKeys();
+    const removed = this.keys[index];
+    const before = this.keys;
+    this.keys = before.filter((_, i) => i !== index);
+    try {
+      await this._saveKeys();
+    } catch (e) {
+      this.keys = before;
+      throw e;
+    }
     console.log('[KeyManager] Removed key for provider:', removed.provider);
     return true;
   }
@@ -263,10 +371,19 @@ export class KeyManager {
    * Get all keys (with decrypted values)
    */
   async getAllKeys() {
-    return Promise.all(this.keys.map(async (k) => ({
-      ...k,
-      key: await this._decrypt(k.key, this.masterKey)
-    })));
+    if (this._decryptedCache) return this._decryptedCache.map((k) => ({ ...k }));
+    // One tampered/legacy entry must not poison every caller (chat,
+    // auth): skip entries that will not decrypt, log provider/id only.
+    const out = [];
+    for (const k of this.keys) {
+      try {
+        out.push({ ...k, key: this._decrypt(k.key, this.masterKey) });
+      } catch {
+        console.warn(`[KeyManager] Skipping key entry ${k.id} (${k.provider}) — it will not decrypt`);
+      }
+    }
+    this._decryptedCache = out;
+    return out.map((k) => ({ ...k }));
   }
 
   /**
@@ -410,18 +527,30 @@ export class KeyManager {
     }
 
     try {
-      const response = await fetch(keyData.apiUrl, {
+      // OpenAI-compatible providers expose GET <apiUrl>/models; the
+      // bare apiUrl root 404s on most of them even with a valid key,
+      // which made Test report failure for good keys. Timeout +
+      // redirect:'error' so a black-holed or redirecting endpoint
+      // cannot hang the request or carry the key elsewhere.
+      const base = String(keyData.apiUrl || '').replace(/\/+$/, '');
+      const url = base.endsWith('/models') ? base : `${base}/models`;
+      const response = await fetch(url, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${keyData.key}`,
           'Content-Type': 'application/json'
-        }
+        },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000)
       });
+      // Consume the body so the connection can close cleanly.
+      await response.text().catch(() => '');
 
       return {
         success: response.ok,
         provider: keyData.provider,
-        status: response.status
+        status: response.status,
+        ...(response.ok ? {} : { error: `Provider answered HTTP ${response.status} — key may be invalid, or this endpoint has no /models route` })
       };
     } catch (e) {
       return {
@@ -450,8 +579,14 @@ export class KeyManager {
    * Wipe all keys (for cleanup)
    */
   async clear() {
+    const before = this.keys;
     this.keys = [];
-    await this._saveKeys();
+    try {
+      await this._saveKeys();
+    } catch (e) {
+      this.keys = before;
+      throw e;
+    }
     console.log('[KeyManager] All keys cleared');
   }
 }

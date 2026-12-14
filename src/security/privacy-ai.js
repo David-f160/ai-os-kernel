@@ -240,15 +240,22 @@ export class PrivacyAI {
     }
 
     const findings = [];
-    let scrubbed = text;
+    // Normalize first so zero-width characters or full-width lookalikes
+    // cannot split a secret past the patterns below. NFKC also folds
+    // full-width digits/letters to ASCII.
+    let scrubbed = text.normalize('NFKC').replace(/[​-‍﻿]/g, '');
 
     // Secrets — any match makes the whole prompt sensitive (local only).
+    // Includes the key shapes this OS itself uses: OpenRouter
+    // (sk-or-v1-…), Groq (gsk_…), OpenAI project keys (sk-proj-…).
     const secretPatterns = [
-      { kind: 'private-key', re: /-----BEGIN (?:[A-Z ]*)PRIVATE KEY-----/g },
-      { kind: 'api-key', re: /\b(?:sk-[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9-]{10,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g },
-      { kind: 'password', re: /\b(?:password|passwd|pwd|secret|api[_-]?key|auth[_-]?token)\s*[:=]\s*\S+/gi },
-      { kind: 'credit-card', re: /\b(?:\d{4}[- ]?){3}\d{4}\b/g },
-      { kind: 'ssn', re: /\b\d{3}-\d{2}-\d{4}\b/g }
+      { kind: 'private-key', re: /-----BEGIN (?:[A-Z ]*)PRIVATE KEY(?: BLOCK)?-----/g },
+      { kind: 'api-key', re: /\b(?:sk-(?:or-v1-|proj-|ant-)?[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g },
+      { kind: 'bearer-token', re: /\bbearer\s+[A-Za-z0-9._~+/=-]{10,}/gi },
+      { kind: 'jwt', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g },
+      { kind: 'password', re: /\b(?:password|passwd|pwd|secret|api[_-]?key|auth[_-]?token)\s*(?:[:=]|is)\s*\S+/gi },
+      { kind: 'credit-card', re: /\b(?:(?:\d{4}[- ]?){3}\d{4}|\d{4}[- ]\d{6}[- ]\d{5})\b/g },
+      { kind: 'ssn', re: /\b\d{3}[- ]\d{2}[- ]\d{4}\b/g }
     ];
 
     let sensitive = false;

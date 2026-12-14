@@ -1,7 +1,10 @@
 /**
  * AI Personalizer Module
  *
- * Allows AI to customize the computer environment based on user requests
+ * Builds a customization PLAN from a user request. It does not change
+ * the computer: there is no OS-level executor yet, so every result is
+ * labelled plan-only / not applied. Callers must not claim otherwise.
+ * (The dashboard theme/layout restyle path is the real, applied one.)
  */
 
 import { hardwareInfo } from '../hardware/detector.js';
@@ -19,22 +22,24 @@ const SYSTEM_ACTIONS = {
 };
 
 export async function personalize(userRequest, context = {}) {
+  const request = typeof userRequest === 'string' ? userRequest : '';
+  const safeContext = context && typeof context === 'object' ? context : {};
   const hw = await hardwareInfo();
-
-  // Parse user request to understand what they want
-  const intent = parseUserIntent(userRequest);
-
-  // Generate customization plan
-  const plan = generatePlan(intent, hw, context);
-
-  // Execute the plan
-  const results = await executePlan(plan);
-
+  const intent = parseUserIntent(request);
+  const plan = generatePlan(intent, hw, safeContext);
   return {
-    success: true,
-    intent: intent,
+    success: false,
+    applied: false,
+    backend: 'plan-only',
+    note: 'This is a generated plan only — nothing on the computer was changed. Dashboard themes/layouts are the parts that can actually be applied today.',
+    intent,
     plan: plan.steps,
-    results: results,
+    results: plan.steps.map((step) => ({
+      step: step.action,
+      success: false,
+      applied: false,
+      result: { message: `Planned (not applied): ${step.action}` }
+    })),
     hardware: hw
   };
 }
@@ -164,68 +169,6 @@ function generatePlan(intent, hardware, context) {
     },
     steps: steps
   };
-}
-
-async function executePlan(plan) {
-  const results = [];
-
-  for (const step of plan.steps) {
-    try {
-      const result = await executeStep(step);
-      results.push({ step: step.action, success: true, result });
-    } catch (error) {
-      results.push({ step: step.action, success: false, error: error.message });
-    }
-  }
-
-  return results;
-}
-
-async function executeStep(step) {
-  // In a real implementation, this would execute actual system commands
-  // For now, returning mock results
-
-  switch (step.type) {
-    case 'workspace-layout':
-      return {
-        message: `Created workspace: ${step.config.name}`,
-        apps: step.config.apps,
-        layout: step.config.layout
-      };
-
-    case 'theme':
-      return {
-        message: `Applied ${step.config.mode} theme`,
-        accentColor: step.config.accentColor
-      };
-
-    case 'performance':
-      return {
-        message: 'System optimized for performance',
-        optimizations: step.config
-      };
-
-    case 'security':
-      return {
-        message: 'Security policies applied',
-        settings: step.config
-      };
-
-    case 'applications':
-      return {
-        message: 'Required applications configured',
-        apps: step.config
-      };
-
-    case 'schedule':
-      return {
-        message: 'Scheduled tasks created',
-        tasks: step.config
-      };
-
-    default:
-      return { message: 'Step completed' };
-  }
 }
 
 // Preset configurations
