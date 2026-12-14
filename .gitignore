@@ -30,3 +30,6 @@ build/apk-tools-static/
 build/usb-boot.img
 build/usb-root.img
 build/limine-usb.conf
+configs/secrets.env
+configs/.setup-complete.json
+configs/theme.json

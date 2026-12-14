@@ -1,11 +1,11 @@
 {
   "name": "ai-os-kernel",
-  "version": "1.0.0",
-  "description": "AI-powered operating system kernel",
+  "version": "1.1.0",
+  "description": "Talk to your computer: a customizable AI OS dashboard with games, real WiFi/music, encrypted API-key vault with free-provider rotation, and a bootable USB image. No subscription.",
   "main": "src/core/kernel.js",
   "type": "module",
   "scripts": {
-    "start": "node src/core/kernel.js",
+    "start": "node scripts/start.js",
     "dev": "nodemon src/core/kernel.js",
     "test": "node --test --import ./tests/setup.js \"tests/*.test.js\"",
     "build": "node scripts/build.js",
@@ -15,9 +15,15 @@
     "wifi-scan": "node scripts/wifi-scan.js",
     "hw-info": "node scripts/hw-info.js",
     "ui": "npx --yes serve src/ui -l 3001",
-    "dashboard": "node -e \"console.log('Dashboard: http://localhost:3001/src/ui/dashboard.html')\" && npm run ui"
+    "dashboard": "node -e \"console.log('Dashboard: http://localhost:3001/src/ui/dashboard.html')\" && npm run ui",
+    "start:kernel": "node src/core/kernel.js"
   },
-  "keywords": ["ai", "os", "kernel", "operating-system"],
+  "keywords": [
+    "ai",
+    "os",
+    "kernel",
+    "operating-system"
+  ],
   "author": "",
   "license": "ISC",
   "dependencies": {

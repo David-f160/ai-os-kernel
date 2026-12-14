@@ -1,8 +1,52 @@
 # AI OS Kernel
 
-An AI-powered operating system that boots an AI assistant with adaptive model loading based on hardware capabilities.
+**Talk to your computer.** Tell it how to look and what to show —
+games on the front screen like a console, widgets you move and
+resize, themes the AI restyles for you — and it remembers. Free, no
+subscription: run a local model with Ollama, or add free API keys
+(OpenRouter/Groq/OpenAI/custom) into an encrypted vault that rotates
+providers and auto-picks the best working model. Private stuff stays
+on your PC; sensitive prompts are scrubbed or kept local before
+anything goes to the cloud. It also builds a bootable USB image that
+boots straight into the AI OS.
+
+## Quickstart (one command)
+
+```bash
+git clone https://github.com/David-f160/ai-os-kernel.git
+cd ai-os-kernel
+npm install
+npm start
+```
+
+Then open http://127.0.0.1:3000/ — that's the dashboard. First run
+generates your local secrets into `configs/secrets.env` (private,
+gitignored, never printed); keep that file, it unlocks your
+encrypted API-key vault. Add a free key in the **API Keys** widget
+(Add a widget → API Keys on older saved layouts) or install
+[Ollama](https://ollama.com) for fully local answers. Until then the
+AI is honestly labelled "Demo AI (mock)" — it never fakes being real.
+
+## Honest status
+
+| Thing | Status |
+|---|---|
+| Dashboard: widgets, themes, masonry layout, custom panels | ✅ Works, screenshot-verified |
+| Games front screen (scan + launch by id) | ✅ Works |
+| API Keys vault + free-provider rotation | ✅ Works; real free key end-to-end is your first test |
+| Local AI via Ollama / cloud via your keys | ✅ Works; mock labelled when neither is set up |
+| WiFi status/scan/connect | ✅ Real via nmcli (Linux) / netsh (Windows); connect needs a real-machine check; macOS says not implemented |
+| Music player (your own files) | ✅ Works from ~/Music |
+| Bootable USB/ISO | ✅ Built + QEMU-booted BIOS & UEFI; ⚠️ real hardware untested — see BOOT.md |
+| Graphical desktop on booted image | ❌ Not yet — text console + web dashboard |
+| Voice, system command execution | ❌ Not wired in, on purpose |
+
+Free-tier honesty: OpenRouter's free cap is per account and shared
+across its free models, so rotation routes around a saturated model
+but doesn't raise the cap. Local Ollama is the truly unlimited path.
 
 ## Features
+
 
 - 🤖 **Adaptive AI Loading** - Automatically selects the right AI model based on your PC's specs
 - 📶 **WiFi Widget** - Real WiFi status, scan and connect: `nmcli` (NetworkManager) on Linux, `netsh wlan` on Windows. No demo networks — if the tool or adapter is missing, the widget says so plainly. macOS WiFi control is not implemented yet and says so
@@ -28,39 +72,16 @@ ai-os-kernel/
 └── tests/            # Unit tests
 ```
 
-## Installation
+## 🔐 Secrets & keys
 
-```bash
-git clone <repo-url>
-cd ai-os-kernel
-npm install
-```
-
-## 🔐 Security setup (required before `npm start`)
-
-The kernel refuses to start without two secrets — it never uses a
-built-in default. Generate them once and keep them private:
-
-```bash
-export AI_OS_MASTER_KEY=$(openssl rand -hex 32)      # encrypts stored API keys
-export AI_OS_ENCRYPTION_KEY=$(openssl rand -hex 32)  # encrypts company/user data
-```
-
-If either is missing, startup fails with a clear error telling you which
-one to set. Keys encrypted under the old fixed salt / default master key
-cannot be decrypted after this change — re-add them with `POST /api/keys`
-once the kernel is running.
-
-### Where keys are stored (changed)
-
-API keys are stored at `configs/keys.enc` (master key at
-`configs/.master.key`), in the same `configs/` directory as the app
-config. Previously they lived under a separate `config/` directory.
-If you upgrade from an older checkout, the kernel will **not** find keys
-stored under the old `config/` path — re-add them with `POST /api/keys`
-once the kernel is running, then delete the old `config/` folder. The
-old files are encrypted with your master key, so they are useless to
-anyone without it.
+`npm start` handles first-run secrets for you (see Quickstart). If
+you prefer managing them yourself, set `AI_OS_MASTER_KEY` and
+`AI_OS_ENCRYPTION_KEY` in the environment — they always win over
+`configs/secrets.env`. The kernel itself never uses built-in
+defaults and refuses to boot without secrets (`npm run start:kernel`
+skips the launcher). API keys you add live encrypted in
+`configs/keys.enc`, are never shown back, and are never baked into
+USB images or committed (gitignored).
 
 ## 🤖 Real AI with Ollama (not a mock)
 

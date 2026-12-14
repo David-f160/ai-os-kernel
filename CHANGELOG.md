@@ -1,0 +1,53 @@
+# Changelog
+
+## 1.1.0 — 2026-12-14
+
+"Make it real" release: the placeholders became real, the USB image
+boots, and a fresh clone starts with one command.
+
+### Added
+- **Real WiFi** — status/scan/connect via `nmcli` (Linux) and
+  `netsh wlan` (Windows), verified connect, honest unavailable states
+  when no tool/adapter exists. No demo networks anywhere.
+- **Real Music** — plays your own mp3/wav/ogg/flac/m4a files from
+  `~/Music` (or `AI_OS_MUSIC_DIR`) in the dashboard with
+  play/pause/next/prev/seek/volume and Range streaming by track id.
+- **API Keys widget** — add/test/remove OpenRouter, Groq, OpenAI, or
+  custom provider keys into the encrypted vault from the dashboard;
+  rotation order visible; keys never shown back.
+- **One-command quickstart** — `npm start` generates local secrets
+  into `configs/secrets.env` (0600, gitignored) on first run and
+  reuses them after. No manual env vars needed on your own PC.
+- Masonry dashboard packing, Light theme fixes, honest AI status
+  labels ("Demo AI (mock)" instead of fake "Online").
+
+### Fixed
+- Auth bypass, vault self-destruction on a typo'd master key,
+  PrivacyAI scrub gaps for real key formats, key-redirection via
+  stored apiUrl, custom provider listed twice, generic cloud errors.
+- Rotation: second-key failover, per-key cooldowns, chat deadline.
+- Games tile could launch a game's uninstaller — excluded now.
+- Bootable image: dashboard unreachable from the network (loopback
+  bind in image), stale duplicate builders replaced by one canonical
+  builder, builder no longer bakes your `configs/` (keys/layout)
+  into shareable images.
+- Rate limiting, resource caps, intent-parser false positives
+  ("clean up my downloads" no longer restyles the dashboard).
+- Latent `command-runner.js`/`boot-kernel.js` hardened and kept
+  deliberately unwired.
+
+### Verified
+- 256 automated tests.
+- USB image and ISO built and booted in QEMU (BIOS + UEFI): reaches
+  the AI OS service, `/api/health` healthy, dashboard HTTP 200.
+- Dashboard screenshot-verified desktop / Light / mobile.
+
+### Honest limits
+- Real hardware USB boot untested by us — only you can test on your PC.
+- WiFi connect stub-tested; needs a real Windows/Linux machine check.
+  WPA3-only/enterprise networks unsupported on Windows connect.
+- AI answers are labelled mock until you add a free API key or run
+  Ollama. Free cloud tiers have daily caps (rotation helps, the
+  shared OpenRouter cap remains); local Ollama is the unlimited path.
+- Booted image has a text console + web dashboard, no graphical
+  desktop yet.
