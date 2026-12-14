@@ -28,23 +28,22 @@ class AIOSClient {
 
   async request(endpoint, options = {}) {
     const url = `${this.baseUrl}${endpoint}`;
+    const { headers: extraHeaders, ...rest } = options;
     const config = {
-      headers: this.getHeaders(),
-      ...options
+      ...rest,
+      headers: { ...this.getHeaders(), ...(extraHeaders || {}) },
+      signal: rest.signal || AbortSignal.timeout(30000)
     };
-
-    try {
-      const response = await fetch(url, config);
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'API request failed');
-      }
-
-      return data;
-    } catch (error) {
-      throw new Error(error.message);
+    const response = await fetch(url, config);
+    const text = await response.text().catch(() => '');
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = {}; }
+    if (!response.ok) {
+      const err = new Error(data.error || `API request failed: HTTP ${response.status}`);
+      err.status = response.status;
+      throw err;
     }
+    return data;
   }
 
   // Hardware methods
@@ -84,14 +83,14 @@ class AIOSClient {
   async applyPreset(preset) {
     return this.request('/preset/apply', {
       method: 'POST',
-      body: JSON.stringify({ preset, apiKey: this.apiKey })
+      body: JSON.stringify({ preset })
     });
   }
 
   async customizeDesktop(options) {
     return this.request('/desktop/customize', {
       method: 'POST',
-      body: JSON.stringify({ ...options, apiKey: this.apiKey })
+      body: JSON.stringify({ ...options })
     });
   }
 
@@ -100,11 +99,19 @@ class AIOSClient {
     return this.request('/health');
   }
 
-  async setApiKey(key) {
-    return this.request('/key', {
+  /**
+   * Set the server's single API key (POST /api/key). Distinct from
+   * setApiKey(key) above, which only sets this client's local
+   * credential for the X-API-Key header. (These used to share one
+   * name, so the local setter was dead code.)
+   */
+  async pushApiKeyToServer(key, currentApiKey) {
+    const result = await this.request('/key', {
       method: 'POST',
-      body: JSON.stringify({ apiKey: key })
+      body: JSON.stringify({ apiKey: key, currentApiKey })
     });
+    this.apiKey = key;
+    return result;
   }
 }
 

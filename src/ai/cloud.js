@@ -66,7 +66,20 @@ export function createCloudModel(keyEntry, options = {}) {
       `Provider '${keyEntry.provider}' is not OpenAI-compatible, so it cannot be used for cloud chat`
     );
   }
-  const apiUrl = (keyEntry.apiUrl || PROVIDERS[keyEntry.provider]?.baseURL || '').replace(/\/$/, '');
+  // Known providers talk to their official endpoint: a stored apiUrl
+  // must never redirect a real provider key (plus the prompt) to
+  // some other remote host. Two exceptions use the stored URL:
+  // 'custom' endpoints (that is what custom is for) and loopback
+  // URLs (a local proxy/test server on this same PC — the key never
+  // leaves the machine).
+  let storedIsLoopback = false;
+  try {
+    storedIsLoopback = ['localhost', '127.0.0.1', '::1'].includes(new URL(keyEntry.apiUrl).hostname);
+  } catch { /* invalid stored URL: fall through to official */ }
+  const apiUrl = (keyEntry.provider === 'custom' || storedIsLoopback
+    ? (keyEntry.apiUrl || '')
+    : (PROVIDERS[keyEntry.provider]?.baseURL || '')
+  ).replace(/\/+$/, '');
   if (!apiUrl) {
     throw new Error(`No apiUrl configured for provider '${keyEntry.provider}'`);
   }
@@ -74,7 +87,8 @@ export function createCloudModel(keyEntry, options = {}) {
   if (!model) {
     throw new Error(`No cloud model known for provider '${keyEntry.provider}'`);
   }
-  const timeoutMs = options.timeoutMs || Number(process.env.AI_OS_CLOUD_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
+  const rawTimeout = options.timeoutMs || Number(process.env.AI_OS_CLOUD_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
+  const timeoutMs = Math.max(1000, Math.min(300000, rawTimeout));
   const provider = keyEntry.provider;
   // The key lives only in this closure — never attached to the returned
   // object, so getInfo()/logs can never leak it.
@@ -107,6 +121,8 @@ export function createCloudModel(keyEntry, options = {}) {
             model,
             messages: [{ role: 'user', content: message }]
           }),
+          // Never follow a redirect with the Authorization header.
+          redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs)
         });
       } catch (error) {
@@ -115,23 +131,44 @@ export function createCloudModel(keyEntry, options = {}) {
         throw err;
       }
       if (!res.ok) {
-        const body = await res.text().catch(() => '');
+        // Consume + discard the body: upstream error text can echo
+        // request data, so it never goes into logs or API responses.
+        await res.text().catch(() => '');
         const rateLimited = res.status === 429;
         const err = new Error(
           rateLimited
             ? `Cloud provider rate-limited the request (HTTP 429) — free-tier limit reached, try again later`
-            : `Cloud provider returned HTTP ${res.status}${body ? ` — ${body.slice(0, 200)}` : ''}`
+            : res.status === 401 || res.status === 403
+              ? `Cloud provider rejected the API key (HTTP ${res.status}) — check the key in the API Keys widget`
+              : `Cloud provider returned HTTP ${res.status}`
         );
-        // Keep the real status so the hybrid engine can tell a rate
-        // limit apart from a plain failure: 429 falls back to local
-        // and is reported honestly instead of being retried in a loop.
-        err.status = rateLimited ? 429 : res.status === 401 || res.status === 403 ? 401 : 502;
+        // Preserve the real status + a kind, so the hybrid engine can
+        // tell rate-limit / bad-key / bad-request / provider-down apart
+        // instead of treating everything as a generic 502.
+        err.status = res.status;
+        err.kind = rateLimited ? 'rate-limited'
+          : res.status === 401 || res.status === 403 ? 'auth'
+          : res.status >= 500 ? 'provider-down' : 'bad-request';
         err.rateLimited = rateLimited;
+        const retryAfter = Number(res.headers.get('retry-after'));
+        if (Number.isFinite(retryAfter) && retryAfter > 0) err.retryAfterMs = retryAfter * 1000;
         throw err;
       }
-      const data = await res.json();
-      const text = data.choices?.[0]?.message?.content;
-      if (typeof text !== 'string' || !text) {
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        throw new Error('Cloud provider returned a non-JSON response');
+      }
+      const content = data?.choices?.[0]?.message?.content;
+      // Some OpenAI-compatible providers return content as an array
+      // of parts instead of a plain string.
+      const text = typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('')
+          : '';
+      if (!text) {
         throw new Error('Cloud provider returned an empty response');
       }
       return text;

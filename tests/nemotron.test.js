@@ -226,10 +226,11 @@ describe('Nemotron hybrid routing', () => {
       assert.match(reply, /stub-ollama says: rate limit please/);
       assert.strictEqual(engine.lastResult.backend, 'ollama');
       assert.strictEqual(engine.lastResult.reason, 'cloud-rate-limited');
-      // One attempt per rotation entry that shares the OpenRouter key
-      // (Nemotron Ultra, Super VL, Gemma 4, Flint) — each tried once,
-      // no retry loop against any single one.
-      assert.strictEqual(openrouterState.calls.length, 4);
+      // OpenRouter's free cap is per account/key, shared across its
+      // models — so one 429 cools the KEY and the remaining
+      // OpenRouter models are skipped instead of burning three more
+      // doomed requests. Exactly one cloud attempt, no retry loop.
+      assert.strictEqual(openrouterState.calls.length, 1);
       assert.strictEqual(ollamaState.chatCalls, 1);
       await engine.unload();
     } finally {

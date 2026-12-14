@@ -254,8 +254,9 @@ describe('rotation routing', () => {
       assert.match(reply, /stub-ollama says: everything is rate-limited/);
       assert.strictEqual(engine.lastResult.backend, 'ollama');
       assert.strictEqual(engine.lastResult.reason, 'cloud-rate-limited');
-      // Each rotation entry tried once: 4 OpenRouter models + Groq.
-      assert.strictEqual(openrouter.state.calls.length, 4);
+      // One 429 cools the whole OpenRouter key (shared per-account
+      // cap), so its other models are skipped: 1 OpenRouter + 1 Groq.
+      assert.strictEqual(openrouter.state.calls.length, 1);
       assert.strictEqual(groq.state.calls.length, 1);
       assert.strictEqual(ollamaState.chatCalls, 1);
       await engine.unload();

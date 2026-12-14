@@ -122,7 +122,7 @@ export class BootKernel {
     try {
       this.bootState.aiModel = await loadAIModel(hardwareInfo);
       this.bootState.aiReady = true;
-      console.log('[BootKernel] Main AI loaded:', this.bootState.aiModel.model);
+      console.log('[BootKernel] Main AI loaded (mock — no real model in boot kernel):', this.bootState.aiModel.model);
     } catch (e) {
       console.error('[BootKernel] Failed to load main AI:', e);
       // Fallback to smaller model

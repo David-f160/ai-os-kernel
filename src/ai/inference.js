@@ -29,7 +29,9 @@ export class LocalAIEngine {
     this.ollamaHost = (options.host || process.env.OLLAMA_HOST || DEFAULT_OLLAMA_HOST).replace(/\/$/, '');
     this.modelOverride = options.model || process.env.OLLAMA_MODEL || null;
     this.autoPull = options.autoPull ?? process.env.OLLAMA_AUTO_PULL !== '0';
-    this.timeoutMs = options.timeoutMs || Number(process.env.OLLAMA_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
+    const rawTimeout = options.timeoutMs || Number(process.env.OLLAMA_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
+    this.timeoutMs = Math.max(1000, Math.min(600000, rawTimeout));
+    this._lastOllamaProbe = 0;
   }
 
   /**
@@ -37,6 +39,12 @@ export class LocalAIEngine {
    */
   async initialize() {
     console.log('🔍 Initializing Local AI Engine...');
+    try {
+      const host = new URL(this.ollamaHost).hostname;
+      if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+        console.warn(`   ⚠️  OLLAMA_HOST points at ${host}, not this PC — "local" prompts (including sensitive ones kept off the cloud) will be sent to that machine.`);
+      }
+    } catch { /* invalid host surfaces in checkOllama */ }
 
     // Detect hardware
     this.hardware = await hardwareInfo();
@@ -178,11 +186,12 @@ export class LocalAIEngine {
           signal: AbortSignal.timeout(timeoutMs)
         });
         if (!res.ok) {
-          const body = await res.text().catch(() => '');
-          throw new Error(`Ollama chat failed: HTTP ${res.status}${body ? ` — ${body.slice(0, 200)}` : ''}`);
+          await res.text().catch(() => '');
+          throw new Error(`Ollama chat failed: HTTP ${res.status}`);
         }
-        const data = await res.json();
-        const text = data.message?.content;
+        let data;
+        try { data = await res.json(); } catch { throw new Error('Ollama returned a non-JSON response'); }
+        const text = data?.message?.content;
         if (typeof text !== 'string' || !text) {
           throw new Error('Ollama returned an empty response');
         }
@@ -318,7 +327,26 @@ export class LocalAIEngine {
     if (!this.model) {
       throw new Error('No AI model loaded. Call initialize() first.');
     }
-    return this.model.chat(message);
+    // Ollama started after boot? Re-probe (at most every 30s) while
+    // on the mock, and upgrade to the real model when it appears.
+    if (this.backend === 'mock' && Date.now() - this._lastOllamaProbe > 30000) {
+      this._lastOllamaProbe = Date.now();
+      try { await this.loadModel(); } catch { /* stay mock */ }
+    }
+    try {
+      return await this.model.chat(message);
+    } catch (error) {
+      if (this.backend !== 'ollama') throw error;
+      // Ollama died mid-session: re-probe once; if it is gone,
+      // degrade to the labelled mock instead of failing every chat.
+      this._lastOllamaProbe = Date.now();
+      try { await this.loadModel(); } catch { /* fall through */ }
+      if (this.backend === 'mock') {
+        console.warn(`   ⚠️  Ollama unreachable (${error.message}) — answering with the labelled mock until it returns`);
+        return this.model.chat(message);
+      }
+      throw error;
+    }
   }
 
   /**

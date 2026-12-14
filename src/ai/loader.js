@@ -18,8 +18,9 @@ export async function loadAIModel(hardware) {
   // 2. Load it into memory
   // 3. Initialize inference engine
 
-  // For now, returning a mock AI instance
+  // Mock AI instance — labelled as mock everywhere it surfaces.
   return {
+    backend: 'mock',
     model: modelSpec.model,
     type: modelSpec.type,
     version: '1.0.0',
@@ -29,7 +30,7 @@ export async function loadAIModel(hardware) {
     // Mock chat function
     chat: async function(message) {
       // In production, this would run the actual model
-      return `[AI:${this.model}] I received: "${message}" - responding based on my capabilities`;
+      return `[Mock AI — no real model loaded] I received: "${message}". Start Ollama or add a cloud key for real answers.`;
     },
 
     // Cleanup function
@@ -40,6 +41,7 @@ export async function loadAIModel(hardware) {
     // Get model info
     getInfo: function() {
       return {
+        backend: 'mock',
         model: this.model,
         type: this.type,
         size: this.size,
@@ -51,6 +53,10 @@ export async function loadAIModel(hardware) {
 
 /**
  * Load a remote (cloud) AI via an API key.
+ *
+ * WARNING: this bypasses the PrivacyAI scrub gate — callers must
+ * scrub prompts themselves. The kernel's chat path uses
+ * HybridAIEngine, which gates every cloud call; prefer that.
  *
  * Backwards-compatible wrapper around the OpenAI-compatible cloud
  * client in cloud.js: POSTs to <endpoint>/chat/completions and throws

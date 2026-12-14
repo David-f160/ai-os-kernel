@@ -92,18 +92,33 @@ export class HybridAIEngine {
     this.local = new LocalAIEngine(options);
     this.keyManager = options.keyManager || null;
     this.privacyAI = options.privacyAI || null;
-    this.cloudTimeoutMs = options.cloudTimeoutMs || Number(process.env.AI_OS_CLOUD_TIMEOUT_MS) || 60000;
+    const rawCloudTimeout = options.cloudTimeoutMs || Number(process.env.AI_OS_CLOUD_TIMEOUT_MS) || 60000;
+    this.cloudTimeoutMs = Math.max(1000, Math.min(300000, rawCloudTimeout));
+    // Overall deadline for walking the whole rotation, so five
+    // hanging providers cannot stall one chat for ~5 minutes.
+    const rawDeadline = options.chatDeadlineMs || Number(process.env.AI_OS_CHAT_DEADLINE_MS) || 120000;
+    this.chatDeadlineMs = Math.max(5000, Math.min(600000, rawDeadline));
     this.cloudModelOverride = options.cloudModel || process.env.AI_OS_CLOUD_MODEL || null;
     this.backend = 'mock';
     this.cloudConfigured = false;
     this.cloudProvider = null;
     this.cloudModel = null;
-    // Configured rotation entries ({provider, model}), in CLOUD_ROTATION
-    // order — refreshed from the KeyManager, never holds key values.
+    // Configured rotation entries ({provider, model, keyIds}), in
+    // CLOUD_ROTATION order — refreshed from key METADATA only. Key
+    // values are decrypted one at a time at attempt time and never
+    // retained on the engine.
     this.rotationCandidates = [];
-    // In-memory only: `${provider}:${model}` -> timestamp (ms) until
-    // which a rate-limited entry is skipped. Never persisted.
-    this.cooldowns = new Map();
+    // In-memory only cooldowns, never persisted:
+    //  - keyCooldowns: keyId -> until-ms. A 429 is per account/key
+    //    (OpenRouter's cap is shared across its models), so cooling
+    //    the KEY skips every model on that key at once, while a
+    //    second key for the same provider stays usable.
+    //  - modelCooldowns: `${provider}:${model}` -> until-ms, for
+    //    provider-down (5xx) failures of one model.
+    this.keyCooldowns = new Map();
+    this.modelCooldowns = new Map();
+    // Back-compat alias (older code/tests referenced .cooldowns).
+    this.cooldowns = this.modelCooldowns;
     this.lastResult = null;
     this.model = null;
     this.hardware = null;
@@ -148,7 +163,7 @@ export class HybridAIEngine {
       if (this.rotationCandidates.length > 0) {
         this.cloudConfigured = true;
         // First entry that is not cooling down, else the first entry.
-        const first = this.rotationCandidates.find((c) => !this.isCoolingDown(c.provider, c.model))
+        const first = this.rotationCandidates.find((c) => this.candidateAvailable(c))
           || this.rotationCandidates[0];
         this.cloudProvider = first.provider;
         this.cloudModel = first.model;
@@ -158,50 +173,73 @@ export class HybridAIEngine {
     }
   }
 
-  /** All enabled, decrypted, cloud-compatible key entries, highest priority first. */
+  /**
+   * Enabled, cloud-compatible key METADATA, highest priority first.
+   * No decryption here — key values are fetched one at a time, by id,
+   * only when that key is actually attempted.
+   */
   async getCloudKeyEntries() {
     if (!this.keyManager?.initialized) return [];
-    const keys = await this.keyManager.getAllKeys();
+    const keys = typeof this.keyManager.listKeyMetadata === 'function'
+      ? this.keyManager.listKeyMetadata()
+      : await this.keyManager.getAllKeys();
     return keys
-      .filter((k) => k.enabled && isCloudCompatibleProvider(k.provider) && typeof k.key === 'string' && k.key.length >= 10)
+      .filter((k) => k.enabled && isCloudCompatibleProvider(k.provider))
+      .map((k, i) => ({ ...k, id: k.id || `${k.provider}-${i}` }))
       .sort((a, b) => (b.priority || 0) - (a.priority || 0));
-  }
-
-  /** Fetch the best decrypted cloud key entry, or null. Key stays local to the caller. */
-  async getCloudKeyEntry() {
-    const entries = await this.getCloudKeyEntries();
-    return entries[0] || null;
   }
 
   /**
    * Ordered rotation candidates from CLOUD_ROTATION that the user
-   * actually configured a key for. All models on one provider share
-   * that provider's key. The AI_OS_CLOUD_MODEL override, if set, only
-   * replaces the model of the first candidate (the primary brain).
-   * Returns [{ provider, model, keyEntry }] — key values stay in the
-   * entries, never in logs or status output.
+   * actually configured a key for. Each candidate carries the ids of
+   * every key for that provider (priority order), so a dead or
+   * rate-limited key fails over to the next key for the same model.
+   * The AI_OS_CLOUD_MODEL override, if set, only replaces the model
+   * of the first candidate (the primary brain).
+   * Returns [{ provider, model, keyIds }] — no key values, ever.
    */
   buildRotationCandidates(keyEntries) {
-    const byProvider = new Map();
+    const idsByProvider = new Map();
     for (const entry of keyEntries) {
-      if (!byProvider.has(entry.provider)) byProvider.set(entry.provider, entry);
+      if (!idsByProvider.has(entry.provider)) idsByProvider.set(entry.provider, []);
+      idsByProvider.get(entry.provider).push(entry.id);
     }
     const candidates = [];
+    const pushCandidate = (provider, model, keyIds) => {
+      if (!model || !keyIds?.length) return;
+      if (candidates.some((c) => c.provider === provider && c.model === model)) return;
+      candidates.push({ provider, model, keyIds: [...keyIds] });
+    };
+    // A model the user explicitly stored on a key is honored first
+    // for that provider, ahead of the free-rotation models.
+    for (const entry of keyEntries) {
+      if (!entry.model) continue;
+      if (CLOUD_ROTATION.some((step) => step.provider === entry.provider && step.model === entry.model)) continue;
+      pushCandidate(entry.provider, entry.model, [entry.id]);
+    }
     for (const step of CLOUD_ROTATION) {
-      const keyEntry = byProvider.get(step.provider);
-      if (!keyEntry) continue;
-      if (candidates.some((c) => c.provider === step.provider && c.model === step.model)) continue;
-      candidates.push({ provider: step.provider, model: step.model, keyEntry });
+      pushCandidate(step.provider, step.model, idsByProvider.get(step.provider));
     }
     // Providers with a configured key that are not part of the free
-    // rotation (e.g. a paid OpenAI key) still work, appended after it,
-    // using the stored model or that provider's best model.
+    // rotation (e.g. a paid OpenAI key, or custom endpoints) still
+    // work, appended after it. Custom entries each get their own
+    // candidate (different endpoint/model per key); other providers
+    // share one candidate with failover across their keys.
     for (const entry of keyEntries) {
-      if (CLOUD_ROTATION.some((s) => s.provider === entry.provider)) continue;
-      if (candidates.some((c) => c.provider === entry.provider)) continue;
-      const model = entry.model || pickCloudModel(entry.provider);
-      if (!model) continue;
-      candidates.push({ provider: entry.provider, model, keyEntry: entry });
+      if (CLOUD_ROTATION.some((step) => step.provider === entry.provider)) continue;
+      if (entry.provider === 'custom') {
+        // pushCandidate dedupes provider+model, so a custom key with
+        // a stored model (already added above) is listed only once.
+        // Two custom keys for the same model merge their keyIds.
+        const existing = candidates.find((c) => c.provider === 'custom' && c.model === entry.model);
+        if (existing) {
+          if (!existing.keyIds.includes(entry.id)) existing.keyIds.push(entry.id);
+        } else if (entry.model) {
+          candidates.push({ provider: 'custom', model: entry.model, keyIds: [entry.id] });
+        }
+        continue;
+      }
+      pushCandidate(entry.provider, entry.model || pickCloudModel(entry.provider), idsByProvider.get(entry.provider));
     }
     if (candidates.length > 0 && this.cloudModelOverride) {
       candidates[0] = { ...candidates[0], model: this.cloudModelOverride };
@@ -209,20 +247,39 @@ export class HybridAIEngine {
     return candidates;
   }
 
-  /** True while a rate-limited rotation entry is still in its cooldown. */
-  isCoolingDown(provider, model) {
-    const until = this.cooldowns.get(`${provider}:${model}`);
+  _cooling(map, key) {
+    const until = map.get(key);
     if (!until) return false;
-    if (Date.now() >= until) {
-      this.cooldowns.delete(`${provider}:${model}`);
-      return false;
-    }
+    if (Date.now() >= until) { map.delete(key); return false; }
     return true;
   }
 
-  /** Mark a rotation entry rate-limited: skip it until the cooldown ends. */
-  markRateLimited(provider, model) {
-    this.cooldowns.set(`${provider}:${model}`, Date.now() + ROTATION_COOLDOWN_MS);
+  /** True while this model is cooling down after a provider failure. */
+  isCoolingDown(provider, model) {
+    return this._cooling(this.modelCooldowns, `${provider}:${model}`);
+  }
+
+  /** True while this specific key is cooling down (429 / bad key). */
+  isKeyCoolingDown(keyId) {
+    return this._cooling(this.keyCooldowns, keyId);
+  }
+
+  /** A candidate is usable if its model is up and at least one key is. */
+  candidateAvailable(candidate) {
+    if (this.isCoolingDown(candidate.provider, candidate.model)) return false;
+    return (candidate.keyIds || []).some((id) => !this.isKeyCoolingDown(id));
+  }
+
+  /** Mark a model cooling down (provider-down failures). */
+  markRateLimited(provider, model, retryAfterMs) {
+    const wait = Math.max(1000, Math.min(3600000, retryAfterMs || ROTATION_COOLDOWN_MS));
+    this.modelCooldowns.set(`${provider}:${model}`, Date.now() + wait);
+  }
+
+  /** Mark one key cooling down — skips every model on that key. */
+  markKeyCoolingDown(keyId, retryAfterMs) {
+    const wait = Math.max(1000, Math.min(3600000, retryAfterMs || ROTATION_COOLDOWN_MS));
+    this.keyCooldowns.set(keyId, Date.now() + wait);
   }
 
   /** Rotation status for /api/ai/status — names + availability only, never keys. */
@@ -230,15 +287,23 @@ export class HybridAIEngine {
     return this.rotationCandidates.map((c) => ({
       provider: c.provider,
       model: c.model,
-      available: !this.isCoolingDown(c.provider, c.model)
+      available: this.candidateAvailable(c)
     }));
   }
 
   /**
    * Chat — returns a string, exactly like LocalAIEngine.chat().
-   * Routing metadata for this call is on `this.lastResult`.
+   * Routing metadata for this call is on `this.lastResult` (kept for
+   * compatibility); concurrent callers should use chatWithMeta(),
+   * whose metadata cannot be overwritten by another in-flight chat.
    */
   async chat(message) {
+    const { text } = await this.chatWithMeta(message);
+    return text;
+  }
+
+  /** Chat returning { text, meta } — meta is per-call, race-free. */
+  async chatWithMeta(message) {
     if (typeof message !== 'string' || !message.trim()) {
       throw new Error('message is required');
     }
@@ -263,11 +328,11 @@ export class HybridAIEngine {
       return this.lastResult;
     };
 
-    const chatLocal = async (reason) => {
+    const chatLocal = async (reason, extra = {}) => {
       const text = await this.local.chat(message);
       const info = this.local.getInfo();
-      setResult(info.backend, { reason });
-      return text;
+      const meta = setResult(info.backend, { reason, ...extra });
+      return { text, meta };
     };
 
     // Local-only mode: the cloud is never called.
@@ -307,9 +372,19 @@ export class HybridAIEngine {
     // while the kernel is running (POST /api/keys) takes effect without
     // a restart. Only names/booleans are stored — never the key itself.
     // The rotation only ever tries providers the user configured a key for.
-    const keyEntries = await this.getCloudKeyEntries();
+    let keyEntries;
+    try {
+      keyEntries = await this.getCloudKeyEntries();
+    } catch (error) {
+      // A vault read failure must not kill chat entirely: hybrid
+      // mode answers locally and says why.
+      if (this.mode === 'cloud') throw error;
+      console.warn(`[HybridAI] Could not read cloud keys (${error.message}) — answering locally`);
+      return chatLocal('cloud-failed');
+    }
     this.rotationCandidates = this.buildRotationCandidates(keyEntries);
-    const candidates = this.rotationCandidates.filter((c) => !this.isCoolingDown(c.provider, c.model));
+    const entryById = new Map(keyEntries.map((e) => [e.id, e]));
+    const candidates = this.rotationCandidates.filter((c) => this.candidateAvailable(c));
     this.cloudConfigured = this.rotationCandidates.length > 0;
     if (this.rotationCandidates.length > 0) {
       const first = candidates[0] || this.rotationCandidates[0];
@@ -334,61 +409,120 @@ export class HybridAIEngine {
       return chatLocal(this.rotationCandidates.length > 0 ? 'cloud-cooling-down' : 'no-cloud-key');
     }
 
-    // Walk the rotation in order: each candidate is tried ONCE, in order.
-    // A 429 or 5xx marks that entry rate-limited (60s in-memory cooldown)
-    // and moves on to the next — never a retry loop on one provider.
-    // The key lives only in each client's closure.
+    // Walk the rotation in order. Each candidate tries its keys in
+    // priority order: a rate-limited (429) or rejected (401/403) key
+    // cools down and the NEXT KEY for the same provider/model is
+    // tried — a second account has its own free cap. A provider-down
+    // (5xx/timeout) failure cools the model and moves on. Nothing is
+    // retried in a loop, and an overall deadline bounds the walk.
+    // Key values are decrypted one at a time, only when attempted.
     let lastError = null;
     let sawRateLimit = false;
+    let sawAuthFailure = false;
+    let lastAuthCandidate = null;
+    const deadline = Date.now() + this.chatDeadlineMs;
+    outer:
     for (const candidate of candidates) {
-      let cloud;
-      try {
-        cloud = createCloudModel(candidate.keyEntry, {
-          model: candidate.model,
-          timeoutMs: this.cloudTimeoutMs
-        });
-      } catch (error) {
-        console.log(`[HybridAI] Cloud client for ${candidate.provider} (${candidate.model}) could not start (${error.message}) — trying next rotation entry`);
-        lastError = error;
-        continue;
-      }
-      try {
-        const text = await cloud.chat(scrub.text);
-        this.cloudProvider = cloud.provider;
-        this.cloudModel = cloud.model;
-        setResult('cloud', {
-          reason: scrub.scrubbed ? 'cloud-scrubbed' : 'cloud',
-          provider: cloud.provider,
-          model: cloud.model
-        });
-        return text;
-      } catch (error) {
-        lastError = error;
-        if (error.status === 429 || error.rateLimited || error.status === 502) {
-          if (error.status === 429 || error.rateLimited) sawRateLimit = true;
-          this.markRateLimited(candidate.provider, candidate.model);
-          console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) ${error.status === 429 || error.rateLimited ? 'rate-limited (HTTP 429)' : 'failed'} — trying next rotation entry`);
-        } else {
-          console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) failed (${error.message}) — trying next rotation entry`);
+      for (const keyId of candidate.keyIds) {
+        if (this.isKeyCoolingDown(keyId)) continue;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          console.log('[HybridAI] Cloud rotation deadline reached — stopping the walk');
+          break outer;
+        }
+        let keyEntry;
+        try {
+          keyEntry = typeof this.keyManager.getKey === 'function'
+            ? await this.keyManager.getKey(keyId)
+            : entryById.get(keyId);
+          // Metadata entries carry no key value; if getKey returned
+          // nothing but the entry itself has one (test doubles), use it.
+          if (!keyEntry?.key && entryById.get(keyId)?.key) keyEntry = entryById.get(keyId);
+        } catch {
+          console.warn(`[HybridAI] A ${candidate.provider} key entry would not decrypt — skipping it`);
+          continue;
+        }
+        if (!keyEntry || typeof keyEntry.key !== 'string' || keyEntry.key.length < 10) continue;
+        let cloud;
+        try {
+          cloud = createCloudModel(keyEntry, {
+            model: candidate.model,
+            timeoutMs: Math.min(this.cloudTimeoutMs, remaining)
+          });
+        } catch (error) {
+          console.log(`[HybridAI] Cloud client for ${candidate.provider} (${candidate.model}) could not start (${error.message}) — trying next key/entry`);
+          lastError = error;
+          continue;
+        }
+        try {
+          const text = await cloud.chat(scrub.text);
+          this.cloudProvider = cloud.provider;
+          this.cloudModel = cloud.model;
+          const meta = setResult('cloud', {
+            reason: scrub.scrubbed ? 'cloud-scrubbed' : 'cloud',
+            provider: cloud.provider,
+            model: cloud.model
+          });
+          return { text, meta };
+        } catch (error) {
+          lastError = error;
+          if (error.status === 429 || error.rateLimited) {
+            sawRateLimit = true;
+            // Per-key cooldown (honoring Retry-After): every model on
+            // this key is skipped, other keys stay usable.
+            this.markKeyCoolingDown(keyId, error.retryAfterMs);
+            console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) rate-limited (HTTP 429) — trying next key/entry`);
+          } else if (error.kind === 'auth' || error.status === 401 || error.status === 403) {
+            sawAuthFailure = true;
+            lastAuthCandidate = candidate;
+            // Dead/rejected key: long cooldown so it is not retried
+            // first on every message, then fail over to the next key.
+            this.markKeyCoolingDown(keyId, 10 * 60 * 1000);
+            console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) rejected the API key (HTTP ${error.status}) — trying next key/entry`);
+          } else if (error.kind === 'provider-down' || error.status === 502 || error.status === 503) {
+            this.markRateLimited(candidate.provider, candidate.model, error.retryAfterMs);
+            console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) unavailable (${error.message}) — trying next rotation entry`);
+            break; // other keys will hit the same down provider/model
+          } else {
+            console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) failed (${error.message}) — trying next key/entry`);
+          }
         }
       }
     }
 
-    // Every cloud option in the rotation was tried once and failed.
+    // Every cloud option in the rotation was tried and failed.
     if (this.mode === 'cloud') {
       // Cloud-only: fail clearly, never pretend a mock answer is cloud.
       const err = new Error(
         sawRateLimit
           ? `Cloud request failed: every configured cloud provider is rate-limited right now (${lastError?.message || 'HTTP 429'}) — try again later, or switch AI_OS_MODE to hybrid/local.`
-          : `Cloud request failed: ${lastError?.message || 'all cloud providers failed'}`
+          : sawAuthFailure
+            ? `Cloud request failed: the provider rejected the API key (${lastError?.message || 'HTTP 401/403'}) — check or replace the key in the API Keys widget, or switch AI_OS_MODE to hybrid/local.`
+            : `Cloud request failed: ${lastError?.message || 'all cloud providers failed'}`
       );
       err.status = sawRateLimit ? 429 : lastError?.status || 502;
       err.rateLimited = sawRateLimit;
+      err.kind = sawAuthFailure ? 'auth' : lastError?.kind;
       throw err;
     }
     if (sawRateLimit) {
       console.log('[HybridAI] Every cloud provider rate-limited — falling back to local Ollama, try again later');
       return chatLocal('cloud-rate-limited');
+    }
+    if (sawAuthFailure) {
+      // Surface auth failures honestly in the response metadata
+      // (reason + provider/model + status) so the dashboard/user can
+      // tell "key rejected" apart from a generic cloud failure —
+      // without any upstream body or key material.
+      console.log('[HybridAI] Cloud provider rejected the API key — falling back to local Ollama; check the key in the API Keys widget');
+      return chatLocal('cloud-auth-failed', {
+        cloudError: {
+          kind: 'auth',
+          status: lastError?.status || null,
+          provider: lastAuthCandidate?.provider || this.cloudProvider,
+          model: lastAuthCandidate?.model || this.cloudModel
+        }
+      });
     }
     console.log(`[HybridAI] Every cloud provider failed (${lastError?.message || 'unknown error'}) — falling back to local Ollama`);
     return chatLocal('cloud-failed');
@@ -412,6 +546,12 @@ export class HybridAIEngine {
 
   async unload() {
     await this.local.unload();
+    this.rotationCandidates = [];
+    this.keyCooldowns.clear();
+    this.modelCooldowns.clear();
+    this.cloudConfigured = false;
+    this.cloudProvider = null;
+    this.cloudModel = null;
     this.model = null;
     this.isModelLoaded = false;
     this.backend = 'mock';
