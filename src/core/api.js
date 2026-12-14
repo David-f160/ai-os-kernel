@@ -24,6 +24,8 @@ import { parsePanelRequest, buildPanelFromRequest } from '../ui/panel-intent.js'
 import { PanelManager, runPanelAction } from '../ui/panels.js';
 import { PerformanceManager } from '../ui/performance.js';
 import { scanGames, launchGame } from '../games/games.js';
+import { createNetworkManager, validateSsid, validateWifiPassword } from '../network/manager.js';
+import { createMusicLibrary, streamTrack } from '../music/library.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -171,7 +173,7 @@ export function initAPI(app, systemState) {
       bucket = 'sensitive'; max = rl.sensitiveMax;
     } else if (req.path === '/api/chat' && req.method === 'POST') {
       bucket = 'chat'; max = rl.chatMax;
-    } else if (isRead && !isKeyPath && req.path !== '/api/games' && req.path !== '/api/wifi/scan') {
+    } else if (isRead && !isKeyPath && req.path !== '/api/games' && req.path !== '/api/wifi/scan' && req.path !== '/api/music') {
       bucket = 'read'; max = rl.readMax;
     } else {
       // Other mutations, key-list reads (the dashboard loads them on
@@ -285,44 +287,90 @@ export function initAPI(app, systemState) {
     });
   });
 
-  // WiFi status — the dashboard widget polls this. Real WiFi control
-  // is not implemented yet, so say so honestly instead of faking a
-  // connection (backend: 'mock', connected: false).
-  app.get('/api/wifi/status', (req, res) => {
-    res.json({
-      connected: false,
-      ssid: null,
-      backend: 'mock',
-      note: 'Real WiFi control is not implemented yet'
-    });
+  // ---- WiFi: real scan/status/connect via nmcli (Linux) or netsh
+  // (Windows). No mock networks: when the tool or hardware is
+  // missing, responses say available:false with a plain reason.
+  // The kernel injects systemState.network; standalone API use gets
+  // a real manager for this platform. Tests inject a stub.
+  const network = systemState.network || (systemState.network = createNetworkManager());
+
+  app.get('/api/wifi/status', async (req, res) => {
+    try {
+      res.json(await network.getStatus());
+    } catch {
+      res.json({
+        available: false, connected: false, ssid: null, signal: null,
+        security: null, channel: null, ip: null,
+        backend: network.backend || 'none', platform: network.platform || process.platform,
+        reason: 'WiFi status check failed on this machine'
+      });
+    }
   });
 
-  // WiFi scan endpoint — mock data, labelled as such.
   app.get('/api/wifi/scan', async (req, res) => {
     try {
-      const networks = await scanWiFiNetworks();
-      res.json({ networks, backend: 'mock' });
-    } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.json(await network.scan());
+    } catch {
+      res.json({
+        available: false, backend: network.backend || 'none',
+        platform: network.platform || process.platform, networks: [],
+        reason: 'WiFi scan failed on this machine'
+      });
     }
   });
 
-  // WiFi connect endpoint. Authenticated like every other
-  // state-changing POST, and honest: connecting is not implemented,
-  // so it must never report a fake success.
+  // WiFi connect. Authenticated like every other state-changing
+  // POST. The password is passed straight to the platform tool
+  // (stdin on Linux, a deleted-after-use profile file on Windows) —
+  // never logged, never echoed back. Success is only reported after
+  // the manager verified the connection; unavailable hardware or an
+  // unimplemented platform is a 501, a failed attempt a 502.
   app.post('/api/wifi/connect', validateApiKey, async (req, res) => {
-    const { ssid } = req.body || {};
+    const { ssid, password } = req.body || {};
+    const ssidError = validateSsid(ssid);
+    if (ssidError) return res.status(400).json({ error: ssidError });
+    const passwordError = validateWifiPassword(password);
+    if (passwordError) return res.status(400).json({ error: passwordError });
 
-    if (typeof ssid !== 'string' || !ssid || ssid.length > 64) {
-      return res.status(400).json({ error: 'SSID is required (max 64 chars)' });
+    let result;
+    try {
+      result = await network.connect(ssid, password || '');
+    } catch {
+      return res.status(502).json({
+        success: false, connected: false, ssid,
+        error: `Could not connect to "${ssid}" — the WiFi tool failed on this machine`
+      });
     }
-
-    return res.status(501).json({
-      success: false,
-      connected: false,
-      backend: 'mock',
-      error: 'WiFi connect is not implemented yet — no connection was made'
+    if (result.success) return res.json(result);
+    return res.status(result.unavailable ? 501 : 502).json({
+      ...result,
+      error: result.message
     });
+  });
+
+  // ---- Music: real local files from AI_OS_MUSIC_DIR (default
+  // ~/Music), listed by scanned track id and streamed with Range
+  // support so the dashboard player can seek. Absolute paths never
+  // leave the server; a stream request names an id, never a path.
+  const musicLibrary = systemState.musicLibrary ||
+    (systemState.musicLibrary = createMusicLibrary());
+
+  app.get('/api/music', async (req, res) => {
+    try {
+      res.json(await musicLibrary.list(req.query.refresh === '1'));
+    } catch {
+      res.json({
+        available: false, folderName: 'Music', source: 'default',
+        tracks: [], truncated: false,
+        reason: 'Could not scan the music folder on this machine', note: null
+      });
+    }
+  });
+
+  app.get('/api/music/:id/stream', async (req, res) => {
+    const track = await musicLibrary.resolveTrack(req.params.id).catch(() => null);
+    if (!track) return res.status(404).json({ error: 'Unknown track' });
+    return streamTrack(req, res, track);
   });
 
   // True when any credential exists at all (single key or multi-key).
@@ -995,19 +1043,3 @@ export function initAPI(app, systemState) {
   });
 }
 
-// Demo WiFi scan data (labelled backend:'mock' in the response).
-async function scanWiFiNetworks() {
-  return [
-    { ssid: 'Home WiFi', signal: -50, secured: true, channel: 6 },
-    { ssid: 'Neighbor Network', signal: -70, secured: false, channel: 11 }
-  ];
-}
-
-async function connectToWiFi(ssid, password) {
-  return {
-    success: true,
-    ssid,
-    ip: '192.168.1.100',
-    message: `Connected to ${ssid}`
-  };
-}

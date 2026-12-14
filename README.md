@@ -5,7 +5,8 @@ An AI-powered operating system that boots an AI assistant with adaptive model lo
 ## Features
 
 - 🤖 **Adaptive AI Loading** - Automatically selects the right AI model based on your PC's specs
-- 📶 **WiFi Widget** - Status/scan endpoints exist but are mock data for now; real WiFi control is not implemented yet
+- 📶 **WiFi Widget** - Real WiFi status, scan and connect: `nmcli` (NetworkManager) on Linux, `netsh wlan` on Windows. No demo networks — if the tool or adapter is missing, the widget says so plainly. macOS WiFi control is not implemented yet and says so
+- 🎵 **Music Widget** - Plays your own music files (mp3/wav/ogg/flac/m4a) from your Music folder (`AI_OS_MUSIC_DIR` to point elsewhere) right in the dashboard, with play/pause/next/prev/seek/volume. No streaming service, no account
 - 🔑 **API Key Control** - Secure access control via API keys
 - 🖥️ **Hardware Detection** - Detects CPU, RAM, GPU, and more
 - 🌐 **Local API Server** - RESTful API for controlling the AI OS
@@ -19,7 +20,8 @@ ai-os-kernel/
 │   ├── core/          # Kernel and API endpoints
 │   ├── hardware/      # Hardware detection module
 │   ├── ai/           # AI model loading and inference
-│   ├── network/      # WiFi and network management
+│   ├── network/      # Real WiFi via nmcli (Linux) / netsh (Windows)
+│   ├── music/        # Local music library scan + Range streaming
 │   └── ui/           # Widget dashboard (themes, layout, panels)
 ├── scripts/          # Utility scripts
 ├── configs/          # Configuration files
@@ -352,6 +354,23 @@ npm run dev
 ```bash
 npm run wifi-scan
 ```
+A real scan via `nmcli` on Linux / `netsh wlan` on Windows (the same code
+behind the dashboard WiFi widget and `/api/wifi/*`). If NetworkManager/the
+WLAN service or a WiFi adapter is missing, it prints why instead of inventing
+networks. Connecting works from the dashboard widget or
+`POST /api/wifi/connect` (authenticated; the password is never logged or
+stored — on Linux it is fed to `nmcli --ask` on stdin, on Windows it lives
+only in a temporary profile file that is deleted right after use). Open and
+WPA/WPA2/WPA3-passphrase networks are supported; enterprise (802.1X) logins
+are not. Success is only reported after a status check confirms the PC is
+actually connected to that SSID.
+
+### Music
+Put audio files (mp3, wav, ogg, flac, m4a) in your `~/Music` folder — or set
+`AI_OS_MUSIC_DIR` to another folder — and the dashboard Music widget lists
+and plays them (subfolders included, capped at 1000 tracks). Files are
+streamed by scanned track id only; absolute paths are never exposed by the
+API, and symlinks pointing outside the music folder are ignored.
 
 ### Check Hardware Info
 ```bash
@@ -484,9 +503,11 @@ All endpoints are available at `http://localhost:3000/api/`
 | GET | /api/hardware | Get hardware info |
 | GET | /api/ai/status | Get AI model status |
 | GET | /api/presets | Get available customization presets |
-| GET | /api/wifi/status | WiFi status (mock backend, honest `connected: false`) |
-| GET | /api/wifi/scan | Scan for WiFi networks (mock data, labelled) |
-| POST | /api/wifi/connect | Not implemented yet — returns 501, never fakes success |
+| GET | /api/wifi/status | Real WiFi status (`available:false` + reason when no tool/adapter; never mock) |
+| GET | /api/wifi/scan | Real WiFi scan (nmcli/netsh); empty list + reason when unavailable |
+| POST | /api/wifi/connect | Connect to a network (auth required; 501 unavailable, 502 failed, success only once verified) |
+| GET | /api/music | List local music files by track id (`?refresh=1` rescans; no absolute paths) |
+| GET | /api/music/:id/stream | Stream a scanned track with Range support (seeking); ids only, never paths |
 | POST | /api/chat | Send message to AI (supports customization requests) |
 | POST | /api/key | Set API key (backward compatible) |
 | POST | /api/keys | Add new API key (multi-key mode) |
@@ -571,7 +592,9 @@ ai-os-kernel/
 │   ├── ai/
 │   │   └── loader.js     # AI model loading
 │   ├── network/
-│   │   └── manager.js    # WiFi management
+│   │   └── manager.js    # Real WiFi (nmcli/netsh, honest unavailable states)
+│   ├── music/
+│   │   └── library.js    # Music folder scan + Range streaming by track id
 │   ├── personalization/
 │   │   └── personalizer.js  # COMPUTER CUSTOMIZATION AI
 │   ├── execution/

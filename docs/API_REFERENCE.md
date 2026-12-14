@@ -115,10 +115,58 @@ All API keys are encrypted using **AES-256-GCM** with **PBKDF2** key derivation 
 
 When using company API keys, prompts are automatically encrypted before transmission to protect sensitive data.
 
+### WiFi Status
+**GET** `/api/wifi/status`
+
+Real WiFi status from the platform tool (`nmcli` on Linux, `netsh wlan` on
+Windows). There is no mock data: when the tool, service or adapter is
+missing — or on macOS, where WiFi control is not implemented yet — the
+response says `available: false` with a plain `reason`. Signal is a
+percentage (0-100), as both tools natively report it.
+
+```bash
+curl http://localhost:3000/api/wifi/status
+```
+
+Response (connected):
+```json
+{
+  "available": true,
+  "connected": true,
+  "ssid": "ExampleNet",
+  "signal": 77,
+  "security": "WPA2",
+  "channel": 6,
+  "ip": "192.168.1.42",
+  "backend": "nmcli",
+  "platform": "linux",
+  "reason": null
+}
+```
+
+Response (unavailable):
+```json
+{
+  "available": false,
+  "connected": false,
+  "ssid": null,
+  "signal": null,
+  "security": null,
+  "channel": null,
+  "ip": null,
+  "backend": "nmcli",
+  "platform": "linux",
+  "reason": "No WiFi adapter found on this machine"
+}
+```
+
 ### WiFi Scan
 **GET** `/api/wifi/scan`
 
-Scan for available WiFi networks.
+Real scan for nearby networks (duplicate SSIDs collapse to the strongest
+access point; hidden networks with no SSID are skipped). When WiFi is
+unavailable this returns `available: false`, an empty `networks` list and a
+`reason` — never invented networks.
 
 ```bash
 curl http://localhost:3000/api/wifi/scan
@@ -127,33 +175,94 @@ curl http://localhost:3000/api/wifi/scan
 Response:
 ```json
 {
+  "available": true,
+  "backend": "nmcli",
+  "platform": "linux",
   "networks": [
-    { "ssid": "Home WiFi", "signal": -50, "secured": true, "channel": 6 }
-  ]
+    { "ssid": "ExampleNet", "signal": 77, "security": "WPA2", "secured": true, "channel": 6, "connected": true },
+    { "ssid": "Cafe", "signal": 50, "security": "Open", "secured": false, "channel": 11, "connected": false }
+  ],
+  "reason": null
 }
 ```
 
 ### WiFi Connect
-**POST** `/api/wifi/connect`
+**POST** `/api/wifi/connect` (authenticated)
 
-Connect to a WiFi network.
+Connect to an open or WPA/WPA2/WPA3-passphrase network. Enterprise
+(802.1X) logins are not supported. The password (8-63 chars; omit it for an
+open network) is never logged, stored or echoed back: on Linux it is fed
+to `nmcli --ask` on stdin, on Windows it is placed in a temporary WLAN
+profile file that is deleted immediately after use. Success is only
+reported after a follow-up status check confirms the PC is connected to
+that SSID. Errors: `400` invalid SSID/password, `401` auth required,
+`501` WiFi unavailable/not implemented on this platform, `502` the
+connection attempt failed (wrong password, network gone, ...).
 
 ```bash
 curl -X POST http://localhost:3000/api/wifi/connect \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: your-api-key" \
   -d '{
-    "ssid": "Home WiFi",
-    "password": "your-password"
+    "ssid": "ExampleNet",
+    "password": "your-wifi-password"
   }'
 ```
 
 Response:
 ```json
 {
+  "success": true,
   "connected": true,
-  "ssid": "Home WiFi",
-  "ip": "192.168.1.100"
+  "ssid": "ExampleNet",
+  "backend": "nmcli",
+  "platform": "linux",
+  "message": "Connected to \"ExampleNet\"",
+  "ip": "192.168.1.42"
 }
+```
+
+### Music List
+**GET** `/api/music` (`?refresh=1` to rescan)
+
+Lists audio files (mp3, wav, ogg, flac, m4a) found recursively in the
+music folder: `AI_OS_MUSIC_DIR` if set, otherwise `~/Music`. Capped at
+1000 tracks (`truncated: true` when capped). Absolute paths are never
+exposed — tracks are named by scanned `id` only, and symlinks pointing
+outside the music folder are ignored. A missing folder returns
+`available: false` with a `reason`; an empty folder returns
+`available: true` with zero tracks and an explanatory `note`. This is
+local files only — no streaming service is involved.
+
+```bash
+curl http://localhost:3000/api/music
+```
+
+Response:
+```json
+{
+  "available": true,
+  "folderName": "Music",
+  "source": "default",
+  "tracks": [
+    { "id": "0123456789abcdef", "title": "First Song", "folder": "Album", "format": "mp3", "sizeBytes": 3456789 }
+  ],
+  "truncated": false,
+  "reason": null,
+  "note": null
+}
+```
+
+### Music Stream
+**GET** `/api/music/:id/stream`
+
+Streams one scanned track by id (never by path — unknown or
+traversal-shaped ids are `404`). Supports single-range `Range` requests
+(`206` + `Content-Range`) so players can seek; unsatisfiable ranges are
+`416`. `HEAD` returns headers only.
+
+```bash
+curl -H "Range: bytes=0-1023" http://localhost:3000/api/music/0123456789abcdef/stream
 ```
 
 ### Get Presets
@@ -387,6 +496,8 @@ Common errors:
 - `400` - Invalid request parameters
 - `500` - Internal server error
 - `503` - Service unavailable (AI not loaded)
+- `501` - Not available on this machine/platform (e.g. no WiFi adapter)
+- `502` - Upstream/tool failure (e.g. WiFi connect attempt failed)
 - `429` - Rate limited (see below); body includes `retryAfterSeconds` and a `Retry-After` header
 
 ## Rate Limiting

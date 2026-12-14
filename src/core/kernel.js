@@ -12,6 +12,7 @@ import express from 'express';
 import { hardwareInfo } from '../hardware/detector.js';
 import { createHybridEngine } from '../ai/hybrid.js';
 import { initNetwork } from '../network/manager.js';
+import { createMusicLibrary, musicDirFromEnv } from '../music/library.js';
 import { initAPI } from './api.js';
 import { pluginManager } from '../plugins/index.js';
 import KeyManager from '../security/key-manager.js';
@@ -40,6 +41,7 @@ let systemState = {
   layoutManager: null,
   panelManager: null,
   performanceManager: null,
+  musicLibrary: null,
   games: []
 };
 
@@ -91,6 +93,10 @@ async function initialize() {
     // 4. Initialize networking
     console.log('\n📶 Initializing network...');
     systemState.network = await initNetwork();
+    // Music is scanned lazily when the widget asks (no boot lag);
+    // AI_OS_MUSIC_DIR overrides the default ~/Music folder.
+    systemState.musicLibrary = createMusicLibrary();
+    console.log(`   Music folder: ${musicDirFromEnv().source === 'AI_OS_MUSIC_DIR' ? 'from AI_OS_MUSIC_DIR' : '~/Music (default)'} — scanned when the Music widget loads`);
 
     // 4.5 Customization — themes + layout, restored from the user's
     // saved choices (or the shipped defaults on a first boot).

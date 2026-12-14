@@ -159,6 +159,41 @@
         .keys-unlock input { flex: 1; min-width: 160px; padding: 10px; }
         @media (max-width: 560px) { .keys-form { grid-template-columns: 1fr; } }
 
+
+        /* WiFi + Music widgets */
+        .btn-small { padding: 8px 14px; font-size: 0.92rem; min-height: 40px; }
+        .btn-ghost { background: var(--theme-inset, transparent); border: 1px solid var(--theme-border, rgba(255,255,255,0.2)); color: var(--theme-text, #fff); }
+        .btn:disabled { opacity: 0.55; cursor: default; }
+        .wifi-status { line-height: 1.5; }
+        .wifi-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .wifi-message, .music-message { margin-top: 10px; font-size: 0.92rem; line-height: 1.45; min-height: 1.2em; overflow-wrap: anywhere; }
+        .wifi-message.error, .music-message.error { color: #f87171; }
+        .wifi-message.ok, .music-message.ok { color: #34d399; }
+        .wifi-list, .music-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 320px; overflow-y: auto; }
+        .wifi-net, .music-track {
+            display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%;
+            background: var(--theme-inset, rgba(0,0,0,0.2)); border: 1px solid var(--theme-border, transparent);
+            border-radius: 8px; padding: 10px 12px; color: var(--theme-text, #fff);
+            font: inherit; font-size: 0.95rem; text-align: left; cursor: pointer; min-height: 44px;
+        }
+        .wifi-net:hover, .music-track:hover { border-color: var(--theme-accent, #3b82f6); }
+        .wifi-net .net-name, .music-track .track-name { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+        .wifi-net .net-meta, .music-track .track-meta { color: var(--theme-muted, #94a3b8); font-size: 0.85rem; flex: none; text-align: right; }
+        .music-track.playing { border-color: var(--theme-accent, #3b82f6); }
+        .wifi-connect { display: none; margin-top: 12px; }
+        .wifi-connect.visible { display: block; }
+        .wifi-connect label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--theme-muted, #94a3b8); }
+        .wifi-connect input { width: 100%; padding: 10px; }
+        .music-now { font-weight: 600; overflow-wrap: anywhere; line-height: 1.4; }
+        .music-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+        .music-controls .btn { min-width: 48px; }
+        .music-seek-row, .music-volume-row { display: flex; gap: 10px; align-items: center; margin-top: 10px; font-size: 0.88rem; color: var(--theme-muted, #94a3b8); }
+        .music-seek-row input[type="range"], .music-volume-row input[type="range"] { flex: 1; min-width: 0; padding: 0; accent-color: var(--theme-accent, #3b82f6); min-height: 32px; }
+        @media (max-width: 560px) {
+            .wifi-net, .music-track { align-items: flex-start; }
+            .music-controls .btn { flex: 1; }
+        }
+
         .clock-big { font-size: 2.2rem; font-weight: bold; }
         .muted { color: var(--theme-muted, #94a3b8); }
         .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: var(--theme-gap, 16px); }
@@ -329,6 +364,7 @@
                 await refresh();
                 return;
             }
+            if (id === 'music' && act === 'remove') musicAudio.pause();
             const idx = layout.widgets.findIndex((w) => w.id === id);
             if (idx === -1) return;
             const widgets = [...layout.widgets];
@@ -474,11 +510,26 @@
                         <p class="muted stats-note" id="statsNote"></p>`);
                 case 'apps':
                     return widgetCard(id, 'Apps & Presets', `<p class="muted">Pick a preset — it applies a matching dashboard theme; the rest is a plan for now, not applied yet</p><div class="preset-grid" id="presetGrid"></div>`);
-                case 'wifi':
-                    return widgetCard(id, 'WiFi Status', `
-                        <p>Status: <span id="wifiConnected">Not connected</span></p>
-                        <p>SSID: <span id="wifiSSID">-</span></p>
-                        <button class="btn" id="scanWiFi" style="margin-top: 10px;">Scan Networks</button>`);
+                case 'wifi': {
+                    const card = widgetCard(id, 'WiFi', `
+                        <p class="wifi-status" id="wifiStatus">Checking WiFi…</p>
+                        <div class="wifi-actions">
+                            <button class="btn btn-small" id="scanWiFi" type="button">Scan networks</button>
+                        </div>
+                        <div class="wifi-connect" id="wifiConnectBox">
+                            <label>Password for <span id="wifiConnectSsid"></span>
+                                <input type="password" id="wifiPassword" autocomplete="off" spellcheck="false" placeholder="WiFi password">
+                            </label>
+                            <div class="wifi-actions">
+                                <button class="btn btn-small" id="wifiConnectBtn" type="button">Connect</button>
+                                <button class="btn btn-small btn-ghost" id="wifiCancelBtn" type="button">Cancel</button>
+                            </div>
+                        </div>
+                        <p class="wifi-message" id="wifiMessage" aria-live="polite"></p>
+                        <ul class="wifi-list" id="wifiList"></ul>`);
+                    wireWiFiWidget(card);
+                    return card;
+                }
                 case 'apikeys': {
                     const card = widgetCard(id, 'API Keys', `
                         <p class="keys-help">Add a cloud AI key and the OS shuffles through your keys and
@@ -525,8 +576,30 @@
                     wireApiKeysWidget(card);
                     return card;
                 }
-                case 'music':
-                    return widgetCard(id, 'Music', `<p class="muted">Nothing playing. Connect your music player here — this widget is a placeholder for now.</p>`);
+                case 'music': {
+                    const card = widgetCard(id, 'Music', `
+                        <p class="music-now" id="musicNow">Your music files, played right here.</p>
+                        <p class="muted" id="musicSource" style="margin-top: 4px;">Checking your music folder…</p>
+                        <div class="music-controls">
+                            <button class="btn btn-small btn-ghost" id="musicPrev" type="button" aria-label="Previous track">⏮</button>
+                            <button class="btn btn-small" id="musicPlayPause" type="button">Play</button>
+                            <button class="btn btn-small btn-ghost" id="musicNext" type="button" aria-label="Next track">⏭</button>
+                            <button class="btn btn-small btn-ghost" id="musicRefresh" type="button">Refresh</button>
+                        </div>
+                        <div class="music-seek-row">
+                            <span id="musicTime">0:00</span>
+                            <input type="range" id="musicSeek" min="0" max="1000" value="0" aria-label="Seek">
+                            <span id="musicDuration">0:00</span>
+                        </div>
+                        <div class="music-volume-row">
+                            <span>Volume</span>
+                            <input type="range" id="musicVolume" min="0" max="100" value="100" aria-label="Volume">
+                        </div>
+                        <p class="music-message" id="musicMessage" aria-live="polite"></p>
+                        <ul class="music-list" id="musicList"></ul>`);
+                    wireMusicWidget(card);
+                    return card;
+                }
                 default:
                     return widgetCard(id, widgetDefs[id]?.name || id, `<p class="muted">Unknown widget.</p>`);
             }
@@ -749,6 +822,351 @@
             });
         }
 
+        // --- WiFi widget ------------------------------------------
+        // Real scan/status/connect from the server (nmcli on Linux,
+        // netsh on Windows). SSIDs are attacker-controlled strings,
+        // so network names only ever go through textContent. The
+        // password field is cleared the moment Connect is pressed,
+        // whatever happens next, and is never stored anywhere.
+        let wifiSelectedSsid = null;
+
+        function setWiFiMessage(text, kind) {
+            const el = document.getElementById('wifiMessage');
+            if (!el) return;
+            el.textContent = text || '';
+            el.className = `wifi-message${kind ? ` ${kind}` : ''}`;
+            schedulePackMasonry();
+        }
+
+        function renderWiFiStatus(data) {
+            const el = document.getElementById('wifiStatus');
+            if (!el) return;
+            if (!data || data.available === false) {
+                el.textContent = `WiFi unavailable: ${data?.reason || 'no WiFi tool or adapter found on this PC'}`;
+            } else if (data.connected) {
+                const bits = [`Connected to ${data.ssid || 'a network'}`];
+                if (data.signal !== null && data.signal !== undefined) bits.push(`${data.signal}% signal`);
+                if (data.security) bits.push(data.security);
+                if (data.ip) bits.push(data.ip);
+                el.textContent = bits.join(' · ');
+            } else {
+                el.textContent = 'Not connected. Scan and pick a network to join.';
+            }
+            schedulePackMasonry();
+        }
+
+        async function loadWiFiStatus() {
+            if (!document.getElementById('wifiStatus')) return;
+            try {
+                renderWiFiStatus(await api('/wifi/status'));
+            } catch (e) {
+                renderWiFiStatus({ available: false, reason: 'could not reach the WiFi status endpoint' });
+            }
+        }
+
+        function renderWiFiNetworks(data) {
+            const list = document.getElementById('wifiList');
+            if (!list) return;
+            list.innerHTML = '';
+            if (!data || data.available === false) {
+                setWiFiMessage(`WiFi scan unavailable: ${data?.reason || 'no WiFi tool or adapter found on this PC'}`, 'error');
+                return;
+            }
+            const networks = data.networks || [];
+            if (networks.length === 0) {
+                setWiFiMessage('Scan finished — no WiFi networks found nearby.');
+                return;
+            }
+            setWiFiMessage(`Found ${networks.length} network${networks.length === 1 ? '' : 's'}. Pick one to connect.`);
+            networks.forEach((net) => {
+                const li = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'wifi-net';
+                const name = document.createElement('span');
+                name.className = 'net-name';
+                name.textContent = net.ssid;
+                const meta = document.createElement('span');
+                meta.className = 'net-meta';
+                const bits = [];
+                if (net.connected) bits.push('Connected');
+                if (net.signal !== null && net.signal !== undefined) bits.push(`${net.signal}%`);
+                bits.push(net.secured ? `🔒 ${net.security || 'Secured'}` : 'Open');
+                meta.textContent = bits.join(' · ');
+                btn.appendChild(name);
+                btn.appendChild(meta);
+                btn.addEventListener('click', () => {
+                    if (net.connected) {
+                        setWiFiMessage(`Already connected to ${net.ssid}.`, 'ok');
+                    } else if (net.secured) {
+                        wifiSelectedSsid = net.ssid;
+                        const box = document.getElementById('wifiConnectBox');
+                        const label = document.getElementById('wifiConnectSsid');
+                        if (label) label.textContent = net.ssid;
+                        if (box) box.classList.add('visible');
+                        document.getElementById('wifiPassword')?.focus();
+                        schedulePackMasonry();
+                    } else {
+                        void connectWiFi(net.ssid, '');
+                    }
+                });
+                li.appendChild(btn);
+                list.appendChild(li);
+            });
+            schedulePackMasonry();
+        }
+
+        async function connectWiFi(ssid, password) {
+            const connectBtn = document.getElementById('wifiConnectBtn');
+            if (connectBtn) connectBtn.disabled = true;
+            setWiFiMessage(`Connecting to ${ssid}…`);
+            try {
+                const auth = keysAuthKey || API_KEY;
+                const res = await fetch(`${BASE_URL}/wifi/connect`, {
+                    method: 'POST',
+                    headers: { ...headers, ...(auth ? { 'x-api-key': auth } : {}) },
+                    body: JSON.stringify({ ssid, password })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.success) {
+                    const hint = res.status === 401
+                        ? ' Connecting needs your API key: unlock it in the API Keys widget (or save it as ai_os_api_key), then try again.'
+                        : '';
+                    setWiFiMessage(`${data.error || data.message || `Could not connect to ${ssid}`}${hint}`, 'error');
+                    return;
+                }
+                document.getElementById('wifiConnectBox')?.classList.remove('visible');
+                wifiSelectedSsid = null;
+                setWiFiMessage(data.message || `Connected to ${ssid}`, 'ok');
+                await loadWiFiStatus();
+            } catch (e) {
+                setWiFiMessage(`Could not connect to ${ssid}: ${e.message}`, 'error');
+            } finally {
+                if (connectBtn) connectBtn.disabled = false;
+                schedulePackMasonry();
+            }
+        }
+
+        function wireWiFiWidget(card) {
+            const scanBtn = card.querySelector('#scanWiFi');
+            scanBtn.addEventListener('click', async () => {
+                scanBtn.disabled = true;
+                scanBtn.textContent = 'Scanning…';
+                try {
+                    renderWiFiNetworks(await api('/wifi/scan'));
+                } catch (e) {
+                    setWiFiMessage(`WiFi scan failed: ${e.message}`, 'error');
+                } finally {
+                    scanBtn.disabled = false;
+                    scanBtn.textContent = 'Scan networks';
+                    schedulePackMasonry();
+                }
+            });
+            card.querySelector('#wifiConnectBtn').addEventListener('click', () => {
+                const input = card.querySelector('#wifiPassword');
+                const password = input.value;
+                input.value = ''; // cleared immediately, win or lose
+                if (!wifiSelectedSsid) return;
+                if (password.length < 8 || password.length > 63) {
+                    setWiFiMessage('WiFi passwords are 8-63 characters — check it and try again.', 'error');
+                    return;
+                }
+                void connectWiFi(wifiSelectedSsid, password);
+            });
+            card.querySelector('#wifiPassword').addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') card.querySelector('#wifiConnectBtn').click();
+            });
+            card.querySelector('#wifiCancelBtn').addEventListener('click', () => {
+                card.querySelector('#wifiPassword').value = '';
+                wifiSelectedSsid = null;
+                card.querySelector('#wifiConnectBox').classList.remove('visible');
+                setWiFiMessage('');
+                schedulePackMasonry();
+            });
+        }
+
+        // --- Music widget -----------------------------------------
+        // Real local files from the server's music folder, streamed
+        // by track id with Range support. One Audio element lives
+        // outside the widget DOM so a dashboard refresh (theme
+        // change, widget move) does not stop the song; the rebuilt
+        // widget rebinds to it and shows the true state.
+        const musicAudio = new Audio();
+        musicAudio.preload = 'metadata';
+        let musicTracks = [];
+        let musicCurrentId = null;
+
+        function setMusicMessage(text, kind) {
+            const el = document.getElementById('musicMessage');
+            if (!el) return;
+            el.textContent = text || '';
+            el.className = `music-message${kind ? ` ${kind}` : ''}`;
+            schedulePackMasonry();
+        }
+
+        function formatMusicTime(seconds) {
+            if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+            const m = Math.floor(seconds / 60);
+            const s = Math.floor(seconds % 60);
+            return `${m}:${String(s).padStart(2, '0')}`;
+        }
+
+        function currentMusicIndex() {
+            return musicTracks.findIndex((t) => t.id === musicCurrentId);
+        }
+
+        function syncMusicUi() {
+            const playBtn = document.getElementById('musicPlayPause');
+            if (playBtn) playBtn.textContent = musicAudio.paused ? 'Play' : 'Pause';
+            const now = document.getElementById('musicNow');
+            const track = musicTracks[currentMusicIndex()];
+            if (now) {
+                now.textContent = track
+                    ? `${musicAudio.paused ? 'Paused' : 'Now playing'}: ${track.title}`
+                    : 'Your music files, played right here.';
+            }
+            const time = document.getElementById('musicTime');
+            if (time) time.textContent = formatMusicTime(musicAudio.currentTime);
+            const duration = document.getElementById('musicDuration');
+            if (duration) duration.textContent = formatMusicTime(musicAudio.duration);
+            const seek = document.getElementById('musicSeek');
+            if (seek && document.activeElement !== seek && Number.isFinite(musicAudio.duration) && musicAudio.duration > 0) {
+                seek.value = String(Math.round((musicAudio.currentTime / musicAudio.duration) * 1000));
+            }
+            const volume = document.getElementById('musicVolume');
+            if (volume && document.activeElement !== volume) {
+                volume.value = String(Math.round(musicAudio.volume * 100));
+            }
+            document.querySelectorAll('.music-track').forEach((el) => {
+                el.classList.toggle('playing', el.dataset.trackId === musicCurrentId);
+            });
+        }
+
+        function playMusicTrack(index) {
+            const track = musicTracks[index];
+            if (!track) return;
+            if (track.id !== musicCurrentId) {
+                musicCurrentId = track.id;
+                musicAudio.src = `${BASE_URL}/music/${encodeURIComponent(track.id)}/stream`;
+            }
+            setMusicMessage('');
+            musicAudio.play().catch((e) => {
+                setMusicMessage(`Could not play ${track.title}: ${e.message}`, 'error');
+                syncMusicUi();
+            });
+            syncMusicUi();
+        }
+
+        function stepMusicTrack(delta) {
+            if (musicTracks.length === 0) return;
+            const idx = currentMusicIndex();
+            const next = idx === -1
+                ? (delta > 0 ? 0 : musicTracks.length - 1)
+                : (idx + delta + musicTracks.length) % musicTracks.length;
+            playMusicTrack(next);
+        }
+
+        musicAudio.addEventListener('timeupdate', syncMusicUi);
+        musicAudio.addEventListener('loadedmetadata', syncMusicUi);
+        musicAudio.addEventListener('play', syncMusicUi);
+        musicAudio.addEventListener('pause', syncMusicUi);
+        musicAudio.addEventListener('ended', () => stepMusicTrack(1));
+        musicAudio.addEventListener('error', () => {
+            if (!musicCurrentId) return;
+            const track = musicTracks[currentMusicIndex()];
+            setMusicMessage(`Could not play ${track ? track.title : 'that track'} — the file may have moved, or this browser cannot decode its format.`, 'error');
+            syncMusicUi();
+        });
+
+        async function loadMusic(forceRefresh = false) {
+            const list = document.getElementById('musicList');
+            if (!list) return;
+            let data;
+            try {
+                data = await api(`/music${forceRefresh ? '?refresh=1' : ''}`);
+            } catch (e) {
+                setMusicMessage(`Could not load your music: ${e.message}`, 'error');
+                return;
+            }
+            musicTracks = data.tracks || [];
+            const source = document.getElementById('musicSource');
+            if (source) {
+                source.textContent = data.available
+                    ? `${musicTracks.length} track${musicTracks.length === 1 ? '' : 's'} from your ${data.folderName || 'Music'} folder${data.source === 'AI_OS_MUSIC_DIR' ? ' (AI_OS_MUSIC_DIR)' : ''}${data.truncated ? ' — list capped, more files exist than shown' : ''}`
+                    : (data.reason || 'Music folder unavailable');
+            }
+            list.innerHTML = '';
+            if (data.available && musicTracks.length === 0) {
+                setMusicMessage(data.note || 'No music files found yet.');
+            } else if (!data.available) {
+                setMusicMessage('Put mp3, wav, ogg, flac or m4a files in your Music folder (or set AI_OS_MUSIC_DIR), then press Refresh.');
+            } else if (forceRefresh) {
+                setMusicMessage('');
+            }
+            const shown = musicTracks.slice(0, 200);
+            shown.forEach((track, index) => {
+                const li = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'music-track';
+                btn.dataset.trackId = track.id;
+                const name = document.createElement('span');
+                name.className = 'track-name';
+                name.textContent = track.title;
+                const meta = document.createElement('span');
+                meta.className = 'track-meta';
+                meta.textContent = [track.folder, track.format].filter(Boolean).join(' · ');
+                btn.appendChild(name);
+                btn.appendChild(meta);
+                btn.addEventListener('click', () => {
+                    if (track.id === musicCurrentId && !musicAudio.paused) musicAudio.pause();
+                    else playMusicTrack(index);
+                });
+                li.appendChild(btn);
+                list.appendChild(li);
+            });
+            if (musicTracks.length > shown.length) {
+                const li = document.createElement('li');
+                li.className = 'muted';
+                li.textContent = `Showing first ${shown.length} of ${musicTracks.length} tracks.`;
+                list.appendChild(li);
+            }
+            syncMusicUi();
+            schedulePackMasonry();
+        }
+
+        function wireMusicWidget(card) {
+            card.querySelector('#musicPlayPause').addEventListener('click', () => {
+                if (!musicCurrentId) {
+                    if (musicTracks.length) playMusicTrack(0);
+                    else setMusicMessage('No tracks yet — add music files, then press Refresh.', 'error');
+                    return;
+                }
+                if (musicAudio.paused) {
+                    musicAudio.play().catch((e) => setMusicMessage(`Could not play: ${e.message}`, 'error'));
+                } else {
+                    musicAudio.pause();
+                }
+            });
+            card.querySelector('#musicNext').addEventListener('click', () => stepMusicTrack(1));
+            card.querySelector('#musicPrev').addEventListener('click', () => {
+                // Like every player: restart the song first if it has
+                // been playing a few seconds, else go to previous.
+                if (musicAudio.currentTime > 3) musicAudio.currentTime = 0;
+                else stepMusicTrack(-1);
+            });
+            card.querySelector('#musicRefresh').addEventListener('click', () => void loadMusic(true));
+            card.querySelector('#musicSeek').addEventListener('input', (e) => {
+                if (Number.isFinite(musicAudio.duration) && musicAudio.duration > 0) {
+                    musicAudio.currentTime = (Number(e.target.value) / 1000) * musicAudio.duration;
+                    syncMusicUi();
+                }
+            });
+            card.querySelector('#musicVolume').addEventListener('input', (e) => {
+                musicAudio.volume = Number(e.target.value) / 100;
+            });
+        }
+
         function escapeHtml(s) {
             return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
@@ -837,15 +1255,6 @@
             } catch (e) { /* presets stay empty offline */ }
         }
 
-        async function loadWiFiStatus() {
-            try {
-                const data = await api('/wifi/status');
-                const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-                set('wifiConnected', data.connected ? 'Connected' : 'Not connected');
-                set('wifiSSID', data.ssid || '-');
-            } catch (e) { /* unknown offline */ }
-        }
-
         function addMessage(sender, text) {
             const container = document.getElementById('messageContainer');
             if (!container) return;
@@ -896,7 +1305,7 @@
                     { id: 'chat', size: 'large' },
                     { id: 'stats', size: 'medium' },
                     { id: 'apps', size: 'medium' },
-                    { id: 'wifi', size: 'small' },
+                    { id: 'wifi', size: 'medium' },
                     { id: 'music', size: 'medium' },
                     { id: 'apikeys', size: 'large' }
                 ] };
@@ -906,6 +1315,7 @@
             void loadHardwareInfo().then(schedulePackMasonry);
             void loadPresets().then(schedulePackMasonry);
             void loadWiFiStatus().then(schedulePackMasonry);
+            void loadMusic().then(schedulePackMasonry);
             void loadApiKeys().then(schedulePackMasonry);
             tickClock();
             wireStaticButtons();
@@ -921,18 +1331,6 @@
             if (input && !input.dataset.wired) {
                 input.dataset.wired = '1';
                 input.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChat(); });
-            }
-            const scan = document.getElementById('scanWiFi');
-            if (scan && !scan.dataset.wired) {
-                scan.dataset.wired = '1';
-                scan.addEventListener('click', async () => {
-                    try {
-                        const data = await api('/wifi/scan');
-                        addMessage('ai', `Found ${data.networks?.length || 0} networks.`);
-                    } catch (e) {
-                        addMessage('ai', 'Could not scan WiFi networks.');
-                    }
-                });
             }
         }
 

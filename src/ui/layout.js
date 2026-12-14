@@ -16,10 +16,10 @@ export const WIDGETS = {
   games: { id: 'games', name: 'Games', description: 'Your games, as launch tiles on the front screen', defaultSize: 'wide' },
   clock: { id: 'clock', name: 'Clock', description: 'Time and date', defaultSize: 'small' },
   chat: { id: 'chat', name: 'AI Chat', description: 'Talk to the AI, including restyle requests', defaultSize: 'large' },
-  music: { id: 'music', name: 'Music', description: 'Now-playing placeholder — wire it to your player later', defaultSize: 'medium' },
+  music: { id: 'music', name: 'Music', description: 'Play music files from your Music folder (AI_OS_MUSIC_DIR) right in the dashboard', defaultSize: 'medium' },
   stats: { id: 'stats', name: 'System Stats', description: 'Hardware info: CPU, RAM, model, AI readiness', defaultSize: 'medium' },
   apps: { id: 'apps', name: 'Apps', description: 'Quick presets: coding, gaming, media, and more', defaultSize: 'medium' },
-  wifi: { id: 'wifi', name: 'WiFi', description: 'WiFi status and network scan', defaultSize: 'small' },
+  wifi: { id: 'wifi', name: 'WiFi', description: 'Real WiFi status, scan and connect (nmcli on Linux, netsh on Windows)', defaultSize: 'medium' },
   apikeys: { id: 'apikeys', name: 'API Keys', description: 'Add cloud AI keys (OpenRouter, Groq, OpenAI, custom) — stored encrypted on this PC, rotation picks the best working model', defaultSize: 'large' }
 };
 
@@ -39,7 +39,7 @@ export function defaultLayout() {
       { id: 'chat', size: 'large' },
       { id: 'stats', size: 'medium' },
       { id: 'apps', size: 'medium' },
-      { id: 'wifi', size: 'small' },
+      { id: 'wifi', size: 'medium' },
       { id: 'music', size: 'medium' },
       // Last by default: key setup matters, but the dashboard is a
       // home screen first, not a settings page. Removable/re-addable

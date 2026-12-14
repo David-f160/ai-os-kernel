@@ -5,6 +5,11 @@
  *   even when no key was configured at all (bootstrap).
  * - /api/wifi/status did not exist (dashboard widget polled it).
  * - /api/wifi/connect was unauthenticated and faked success.
+ *
+ * WiFi is real now (nmcli/netsh via src/network/manager.js), so
+ * these tests inject a stub manager: the suite must stay
+ * deterministic on machines with or without WiFi hardware. Parser
+ * and connect behaviour are covered in tests/wifi-music.test.js.
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,6 +29,24 @@ function makeState(overrides = {}) {
     apiKey: null,
     keyManager: null,
     privacyAI: null,
+    network: {
+      backend: 'nmcli',
+      platform: 'linux',
+      getStatus: async () => ({
+        available: false, connected: false, ssid: null, signal: null,
+        security: null, channel: null, ip: null, backend: 'nmcli',
+        platform: 'linux', reason: 'No WiFi adapter found on this machine'
+      }),
+      scan: async () => ({
+        available: false, backend: 'nmcli', platform: 'linux',
+        networks: [], reason: 'No WiFi adapter found on this machine'
+      }),
+      connect: async (ssid) => ({
+        success: false, connected: false, ssid, backend: 'nmcli',
+        platform: 'linux', unavailable: true,
+        message: 'No WiFi adapter found on this machine'
+      })
+    },
     ...overrides
   };
 }
@@ -98,12 +121,22 @@ describe('API auth bootstrap + WiFi honesty', () => {
     assert.match(data.response.text, /echo: hello/);
   });
 
-  it('wifi status exists and is honest about mock backend', async () => {
+  it('wifi status exists and is honest when unavailable (no mock)', async () => {
     const res = await fetch(`${base}/api/wifi/status`);
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.connected, false);
-    assert.equal(data.backend, 'mock');
+    assert.equal(data.available, false);
+    assert.notEqual(data.backend, 'mock');
+    assert.match(data.reason, /No WiFi adapter/);
+  });
+
+  it('wifi scan never invents networks when unavailable', async () => {
+    const res = await fetch(`${base}/api/wifi/scan`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.available, false);
+    assert.deepEqual(data.networks, []);
   });
 
   it('wifi connect never fakes success', async () => {
@@ -116,7 +149,7 @@ describe('API auth bootstrap + WiFi honesty', () => {
       const res = await fetch(`http://127.0.0.1:${localServer.address().port}/api/wifi/connect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ssid: 'TestNet', password: 'x' }),
+        body: JSON.stringify({ ssid: 'TestNet', password: 'long-enough' }),
         signal: AbortSignal.timeout(5000)
       });
       assert.equal(res.status, 501);
