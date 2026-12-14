@@ -20,7 +20,7 @@ ai-os-kernel/
 │   ├── hardware/      # Hardware detection module
 │   ├── ai/           # AI model loading and inference
 │   ├── network/      # WiFi and network management
-│   └── ui/           # Future: User interface
+│   └── ui/           # Widget dashboard (themes, layout, panels)
 ├── scripts/          # Utility scripts
 ├── configs/          # Configuration files
 └── tests/            # Unit tests
@@ -215,7 +215,7 @@ anything is sent, and the provider still sees the scrubbed prompt it
 answers. If that bothers you, use `AI_OS_MODE=local` and keep
 everything on your own machine.
 
-### Free cloud rotation — no limits, no subscription
+### Free cloud rotation — no subscription (free tiers do have daily caps)
 
 One free model alone always has a cap, so the engine does not bet on
 just one. Cloud attempts walk an **ordered rotation of free models**,
@@ -360,7 +360,7 @@ npm run hw-info
 
 ## AI-Powered Customization
 
-You can tell the AI to completely customize your computer environment!
+You can tell the AI how you want the dashboard to look, and it applies that right away. Bigger computer-wide setup requests currently produce an honest plan only — nothing outside the dashboard is changed yet.
 
 ### 🎨 The dashboard is yours — themes, widgets, and restyle requests
 
@@ -457,12 +457,10 @@ curl -X POST http://localhost:3000/api/preset/apply \
 - **creative** - Art and design studio (GIMP, Krita, Blender)
 - **productivity** - Work-focused setup with email, calendar
 
-### Voice Commands
-You can also control your computer with voice! Just say things like:
-- "Set up my computer for coding"
-- "Make my desktop better for gaming"
-- "Optimize for media consumption"
-- "Install apps for video editing"
+### Voice Commands (not wired up yet)
+A voice-controller module exists in `src/voice/`, but it is not connected to the kernel or dashboard yet — voice control does not work today. Typed requests like these work in AI Chat:
+- "Make it dark"
+- "Put my games on the front screen"
 
 ### Customize desktop directly
 ```bash
@@ -533,7 +531,7 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 ## Development Roadmap
 
 - [x] Web-based UI dashboard
-- [x] Voice command support
+- [ ] Voice command support (module exists, not wired into kernel/dashboard yet)
 - [x] System command execution
 - [x] **Bootable USB/ISO creation (bare metal boot)**
 - [ ] Docker containerization

@@ -1,7 +1,9 @@
 /**
  * Network Management Module
  *
- * Handles WiFi scanning, connection, and status
+ * WiFi hardware control is NOT implemented yet. Everything here is a
+ * labelled mock: scan returns demo networks, connect always reports
+ * not-implemented. Nothing may claim a real connection happened.
  */
 
 export async function initNetwork() {
@@ -16,25 +18,25 @@ export async function initNetwork() {
     connected: false,
     ssid: null,
     ip: null,
-    wifiAvailable: true,
+    wifiAvailable: false,
+    backend: 'mock',
 
     scan: async function() {
-      // Scan for available WiFi networks
+      // Demo networks only (backend: 'mock') — not a real scan.
       return [
         { ssid: 'Home WiFi', signal: -50, secured: true, channel: 6 },
         { ssid: 'Neighbor Network', signal: -70, secured: false, channel: 11 }
       ];
     },
 
-    connect: async function(ssid, password) {
-      // Connect to WiFi network
-      console.log(`   Attempting to connect to: ${ssid}`);
-      // Mock connection
+    connect: async function(ssid) {
       return {
-        success: true,
-        ssid: ssid,
-        ip: '192.168.1.100',
-        message: `Connected to ${ssid}`
+        success: false,
+        connected: false,
+        backend: 'mock',
+        ssid: ssid || null,
+        ip: null,
+        message: 'WiFi connect is not implemented yet — no connection was made'
       };
     },
 
@@ -50,7 +52,8 @@ export async function initNetwork() {
       return {
         connected: this.connected,
         ssid: this.ssid,
-        ip: this.ip
+        ip: this.ip,
+        backend: 'mock'
       };
     }
   };

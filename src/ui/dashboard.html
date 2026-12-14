@@ -97,7 +97,7 @@
         .preset-option {
             padding: 12px; background: var(--theme-inset, rgba(255, 255, 255, 0.05));
             border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.1)); border-radius: 8px;
-            cursor: pointer; font-size: 0.92rem; line-height: 1.35;
+            cursor: pointer; font: inherit; font-size: 0.92rem; line-height: 1.35; color: inherit; text-align: left; width: 100%;
         }
         .preset-option:hover { border-color: var(--theme-accent, #3b82f6); }
 
@@ -294,12 +294,12 @@
             const size = (layout.widgets.find((w) => w.id === id) || {}).size || 'medium';
             div.classList.add(`size-${size}`);
             div.innerHTML = `
-                <div class="widget-head"><h2>${title}</h2>
+                <div class="widget-head"><h2>${escapeHtml(title)}</h2>
                     <div class="widget-controls">
-                        <button data-act="up" title="Move up">↑</button>
-                        <button data-act="down" title="Move down">↓</button>
-                        <button data-act="size" title="Change size">⤢</button>
-                        <button data-act="remove" title="Remove widget">✕</button>
+                        <button data-act="up" title="Move up" aria-label="Move up">↑</button>
+                        <button data-act="down" title="Move down" aria-label="Move down">↓</button>
+                        <button data-act="size" title="Change size" aria-label="Change size">⤢</button>
+                        <button data-act="remove" title="Remove widget" aria-label="Remove widget">✕</button>
                     </div>
                 </div>
                 <div class="widget-body">${innerHtml}</div>`;
@@ -423,7 +423,7 @@
                     const tiles = games.length === 0
                         ? `<p class="games-empty">No games found — install a game (for example via Steam) and it will show up here as a tile.</p>`
                         : `<div class="games-row">${games.map((g) => `
-                            <button class="game-tile" data-game="${g.id}">
+                            <button class="game-tile" data-game="${escapeHtml(g.id)}">
                                 <span class="game-name">${escapeHtml(g.name)}</span>
                                 <span class="game-source">${escapeHtml(g.source)}</span>
                             </button>`).join('')}</div>`;
@@ -457,7 +457,7 @@
                         </div>
                         <p class="muted stats-note" id="statsNote"></p>`);
                 case 'apps':
-                    return widgetCard(id, 'Apps & Presets', `<p class="muted">Click a preset to instantly customize your computer</p><div class="preset-grid" id="presetGrid"></div>`);
+                    return widgetCard(id, 'Apps & Presets', `<p class="muted">Pick a preset — it applies a matching dashboard theme; the rest is a plan for now, not applied yet</p><div class="preset-grid" id="presetGrid"></div>`);
                 case 'wifi':
                     return widgetCard(id, 'WiFi Status', `
                         <p>Status: <span id="wifiConnected">Not connected</span></p>
@@ -800,14 +800,20 @@
                 const data = await api('/presets');
                 grid.innerHTML = '';
                 data.presets.forEach((preset) => {
-                    const div = document.createElement('div');
-                    div.className = 'preset-option';
-                    div.innerHTML = `<strong>${escapeHtml(preset.name)}</strong><br><small>${escapeHtml(preset.description || '')}</small>`;
-                    div.addEventListener('click', async () => {
-                        await api('/preset/apply', { method: 'POST', headers, body: JSON.stringify({ preset: preset.name, apiKey: API_KEY }) }).catch(() => {});
-                        addMessage('ai', `Applied the ${preset.name} preset.`);
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'preset-option';
+                    btn.innerHTML = `<strong>${escapeHtml(preset.name)}</strong><br><small>${escapeHtml(preset.description || '')}</small>`;
+                    btn.addEventListener('click', async () => {
+                        try {
+                            const res = await api('/preset/apply', { method: 'POST', headers, body: JSON.stringify({ preset: preset.id, apiKey: API_KEY }) });
+                            addMessage('ai', res.message || `Preset ${preset.name} done.`);
+                            await refresh();
+                        } catch (e) {
+                            addMessage('ai', `Could not apply the ${preset.name} preset: ${e.message}`);
+                        }
                     });
-                    grid.appendChild(div);
+                    grid.appendChild(btn);
                 });
             } catch (e) { /* presets stay empty offline */ }
         }
@@ -841,6 +847,11 @@
             try {
                 const data = await api('/chat', { method: 'POST', headers, body: JSON.stringify({ message, apiKey: API_KEY }) });
                 addMessage('ai', data.response?.text || 'No response');
+                if (data.response?.reason === 'cloud-auth-failed') {
+                    addMessage('ai', `Note: the cloud provider (${data.response.cloudError?.provider || 'cloud'}) rejected the saved API key${data.response.cloudError?.status ? ` (HTTP ${data.response.cloudError.status})` : ''}, so that answer came from the local AI. Check or replace the key in the API Keys widget.`);
+                } else if (data.response?.reason === 'cloud-rate-limited') {
+                    addMessage('ai', 'Note: the cloud free limit is hit right now, so that answer came from the local AI.');
+                }
                 if (data.response?.type === 'restyle' || data.response?.type === 'panel') await refresh();
             } catch (e) {
                 addMessage('ai', 'Sorry, I could not connect to the AI. Please check if the server is running.');

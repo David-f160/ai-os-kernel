@@ -12,7 +12,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { configsDir, writeJsonAtomic } from '../core/config-paths.js';
 
 export const MODEL_SIZES = ['auto', 'small', 'medium'];
 
@@ -54,7 +55,7 @@ export function validateProfilePatch(patch) {
 
 export class PerformanceManager {
   constructor(options = {}) {
-    this.filePath = options.filePath || join(process.cwd(), 'configs', 'performance.json');
+    this.filePath = options.filePath || join(configsDir(), 'performance.json');
     this.profile = defaultProfile();
     this._loaded = false;
   }
@@ -94,8 +95,7 @@ export class PerformanceManager {
       error.details = errors;
       throw error;
     }
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    writeFileSync(this.filePath, JSON.stringify(profile, null, 2) + '\n', { mode: 0o600 });
+    writeJsonAtomic(this.filePath, profile);
     this.profile = { ...profile };
     return this.getProfile();
   }

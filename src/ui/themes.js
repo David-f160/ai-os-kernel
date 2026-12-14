@@ -15,6 +15,7 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { configsDir, writeJsonAtomic } from '../core/config-paths.js';
 
 export const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -145,7 +146,7 @@ export function themeToCssText(theme) {
  */
 export class ThemeManager {
   constructor(options = {}) {
-    this.baseDir = options.baseDir || join(process.cwd(), 'configs');
+    this.baseDir = options.baseDir || configsDir();
     this.themesDir = join(this.baseDir, 'themes');
     this.currentId = options.defaultThemeId || DEFAULT_THEME_ID;
     this._userThemes = new Map();
@@ -214,7 +215,7 @@ export class ThemeManager {
     }
     mkdirSync(this.themesDir, { recursive: true });
     const path = join(this.themesDir, `${theme.id}.json`);
-    writeFileSync(path, JSON.stringify(theme, null, 2) + '\n', { mode: 0o600 });
+    writeJsonAtomic(path, theme);
     this._userThemes.set(theme.id, theme);
     return theme;
   }

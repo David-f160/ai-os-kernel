@@ -8,7 +8,7 @@
 import { initNetwork } from '../src/network/manager.js';
 
 async function main() {
-  console.log('📶 WiFi Network Scanner');
+  console.log('📶 WiFi Network Scanner (DEMO — real WiFi scanning is not implemented yet)');
   console.log('=======================\n');
 
   const network = await initNetwork();
@@ -21,7 +21,7 @@ async function main() {
     'Channel': n.channel
   })));
 
-  console.log('\n✅ WiFi scan complete');
+  console.log('\nDemo data only — no real scan was performed.');
 }
 
 main().catch(console.error);

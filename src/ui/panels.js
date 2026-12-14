@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { WIDGETS } from './layout.js';
 import { BUILTIN_THEMES } from './themes.js';
+import { configsDir, writeJsonAtomic } from '../core/config-paths.js';
 
 export const PANEL_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const BUTTON_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -77,7 +78,7 @@ export function validateAction(action, where = 'action') {
   if (!action || typeof action !== 'object' || Array.isArray(action)) {
     return [`${where} must be an object`];
   }
-  const def = PANEL_ACTIONS[action.type];
+  const def = Object.hasOwn(PANEL_ACTIONS, action.type) ? PANEL_ACTIONS[action.type] : undefined;
   if (typeof action.type !== 'string' || !def) {
     return [`${where}.type '${action.type}' is not an allowed action`];
   }
@@ -103,7 +104,7 @@ export function validateAction(action, where = 'action') {
     }
     case 'show-widget':
     case 'hide-widget': {
-      if (typeof action.widget !== 'string' || !WIDGETS[action.widget]) {
+      if (typeof action.widget !== 'string' || !Object.hasOwn(WIDGETS, action.widget)) {
         errors.push(`${where}.widget must be a known widget (${Object.keys(WIDGETS).join(', ')})`);
       }
       break;
@@ -273,7 +274,7 @@ export function runPanelAction(action, context = {}) {
 
 export class PanelManager {
   constructor(options = {}) {
-    this.baseDir = options.baseDir || join(process.cwd(), 'configs');
+    this.baseDir = options.baseDir || configsDir();
     this.panelsDir = join(this.baseDir, 'panels');
     this._panels = new Map();
     this._loaded = false;
@@ -326,7 +327,7 @@ export class PanelManager {
     }
     mkdirSync(this.panelsDir, { recursive: true });
     const stored = structuredClone(panel);
-    writeFileSync(join(this.panelsDir, `${panel.id}.json`), JSON.stringify(stored, null, 2) + '\n', { mode: 0o600 });
+    writeJsonAtomic(join(this.panelsDir, `${panel.id}.json`), stored);
     this._panels.set(panel.id, stored);
     return structuredClone(stored);
   }

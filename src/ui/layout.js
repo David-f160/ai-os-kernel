@@ -9,7 +9,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { configsDir, writeJsonAtomic } from '../core/config-paths.js';
 
 export const WIDGETS = {
   games: { id: 'games', name: 'Games', description: 'Your games, as launch tiles on the front screen', defaultSize: 'wide' },
@@ -65,7 +66,7 @@ export function validateLayout(layout) {
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(widget.id.slice('panel-'.length))) {
         errors.push(`widgets[${index}].id '${widget.id}' is not a valid panel id`);
       }
-    } else if (!WIDGETS[widget.id]) {
+    } else if (!Object.hasOwn(WIDGETS, widget.id) && !String(widget.id).startsWith('panel-')) {
       errors.push(`widgets[${index}].id '${widget.id}' is not a known widget`);
     }
     if (seen.has(widget.id)) errors.push(`widgets[${index}].id '${widget.id}' appears twice`);
@@ -79,7 +80,7 @@ export function validateLayout(layout) {
 
 export class LayoutManager {
   constructor(options = {}) {
-    this.filePath = options.filePath || join(process.cwd(), 'configs', 'layout.json');
+    this.filePath = options.filePath || join(configsDir(), 'layout.json');
     this.layout = defaultLayout();
     this._loaded = false;
   }
@@ -109,7 +110,8 @@ export class LayoutManager {
 
   getLayout() {
     if (!this._loaded) this.load();
-    return this.layout;
+    // Copy, so callers cannot mutate the manager's internal layout.
+    return structuredClone(this.layout);
   }
 
   save(layout) {
@@ -119,10 +121,9 @@ export class LayoutManager {
       error.details = errors;
       throw error;
     }
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    writeFileSync(this.filePath, JSON.stringify(layout, null, 2) + '\n', { mode: 0o600 });
-    this.layout = layout;
-    return layout;
+    writeJsonAtomic(this.filePath, layout);
+    this.layout = structuredClone(layout);
+    return structuredClone(layout);
   }
 
   /** Move a widget to a new position (0-based). Returns the new layout. */
@@ -141,7 +142,7 @@ export class LayoutManager {
 
   addWidget(id, size) {
     const layout = this.getLayout();
-    if (!WIDGETS[id]) throw new Error(`Unknown widget: ${id}`);
+    if (!Object.hasOwn(WIDGETS, id)) throw new Error(`Unknown widget: ${id}`);
     if (layout.widgets.some((w) => w.id === id)) throw new Error(`Widget already in layout: ${id}`);
     const widgetSize = size || WIDGETS[id].defaultSize;
     if (!WIDGET_SIZES.includes(widgetSize)) throw new Error(`Invalid size: ${widgetSize}`);
@@ -176,8 +177,7 @@ export class LayoutManager {
   reset() {
     const layout = defaultLayout();
     try {
-      mkdirSync(dirname(this.filePath), { recursive: true });
-      writeFileSync(this.filePath, JSON.stringify(layout, null, 2) + '\n', { mode: 0o600 });
+      writeJsonAtomic(this.filePath, layout);
     } catch (error) {
       console.warn(`[Layout] Could not save default layout: ${error.message}`);
     }
