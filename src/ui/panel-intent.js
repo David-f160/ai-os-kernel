@@ -11,126 +11,221 @@
  * - button intents: each recognised phrase becomes one button. Phrases
  *   asking for something NOT on the allowlist are collected as
  *   `skipped` and reported in plain words instead of being invented.
+ *
+ * False-positive discipline (this parser runs before both restyle
+ * and normal chat, so a wrong match steals the message):
+ * - Info questions ("how do I make a panel with buttons for dark
+ *   mode?"), negations before the trigger ("don't make a panel…"),
+ *   and quoted phrases are chat, not panel requests. Request
+ *   questions ("can you make me a panel…?") still work.
+ * - A trigger with no recognised buttons and nothing skipped is not
+ *   a panel request at all ("make a card for my mom", "add buttons
+ *   to my jacket" fall through to chat).
+ * - Button intents are only read from the request tail after the
+ *   trigger, and only from the first sentence unless a following
+ *   sentence continues the button list ("Make me a panel. Buttons
+ *   for dark mode."). A later unrelated sentence ("I love dark
+ *   mode.") adds no buttons.
+ * - Strong phrases ("dark mode", "local ai", "games first") count
+ *   anywhere in that tail. Bare single words ("dark", "light",
+ *   "local", "cloud", "mute", "performance"…) only count when the
+ *   message is clearly enumerating buttons around them ("buttons
+ *   for dark and light", "a panel for performance") and never when
+ *   they modify something else ("a dark blue background", "my local
+ *   weather", "cloud storage", "mute my phone", "minimal effort").
+ * - A negated button ("buttons for light mode, not dark") is left
+ *   out instead of being added.
+ * - Unsupported asks ("download", "install", "api key"…) only land
+ *   in `skipped` when they are phrased as a requested button in the
+ *   same clause — not when the word merely appears ("a panel for my
+ *   download folder", "…for dark mode, my api key expired").
  */
 
 import { PANEL_ID_RE } from './panels.js';
 
-const TRIGGER = [
-  /make (me )?(a )?(small )?(panel|card|set of buttons|buttons)/,
-  /add (a )?(panel|card|buttons)/,
-  /create (a )?(panel|card|set of buttons)/,
-  /build (me )?(a )?(panel|card|set of buttons)/
-];
+const TRIGGER = new RegExp(
+  String.raw`\b(?:` +
+    String.raw`make (?:me )?(?:a |an )?(?:small |little |custom |lightweight |minimal |simple )?(?:panel|card|set of buttons|buttons|button)` +
+    String.raw`|add (?:a |an )?(?:small |little |custom |lightweight |minimal |simple )?(?:panel|card|buttons|button)` +
+    String.raw`|create (?:me )?(?:a |an )?(?:small |little |custom |lightweight |minimal |simple )?(?:panel|card|set of buttons|buttons)` +
+    String.raw`|build (?:me )?(?:a |an )?(?:small |little |custom |lightweight |minimal |simple )?(?:panel|card|set of buttons|buttons)` +
+    String.raw`|give me (?:a |an )?(?:small |little |custom |lightweight |minimal |simple )?(?:panel|card|set of buttons|buttons)` +
+    String.raw`|i (?:want|need|'d like|would like) (?:a |an )?(?:small |little |custom |lightweight |minimal |simple )?(?:panel|card|set of buttons|buttons)` +
+    String.raw`)\b`
+);
+
+const COLORS = ['blue', 'green', 'red', 'purple', 'pink', 'gray', 'grey', 'orange', 'yellow', 'brown', 'teal'];
 
 // Each entry: phrases the user might say -> the button it becomes.
+// `strong` phrases are unambiguous button asks. `bare` single words
+// additionally need enumeration context (see bareWordMatches) and
+// are rejected when the next word shows they modify something else.
 const BUTTON_INTENTS = [
   {
     id: 'dark-mode',
     label: 'Dark mode',
-    patterns: [/dark( mode| theme)?/],
+    strong: [/\bdark (?:mode|theme)\b/],
+    bare: [{ word: 'dark', excludeNext: COLORS }],
     action: { type: 'apply-theme', themeId: 'minimal-dark' }
   },
   {
     id: 'light-mode',
     label: 'Light mode',
-    patterns: [/light( mode| theme)?/],
+    strong: [/\blight (?:mode|theme)\b/],
+    bare: [{ word: 'light', excludeNext: [...COLORS, 'bulb', 'bulbs', 'switch'] }],
     action: { type: 'apply-theme', themeId: 'light' }
   },
   {
     id: 'console-theme',
     label: 'Console theme',
-    patterns: [/console( theme| style| look)?/],
+    strong: [/\bconsole (?:theme|style|look|mode|layout)\b/],
+    bare: [{ word: 'console', excludeNext: ['collection', 'games', 'game', 'controller', 'controllers', 'edition', 'version', 'table'] }],
     action: { type: 'apply-theme', themeId: 'console' }
   },
   {
     id: 'games-first',
     label: 'Games first',
-    patterns: [/games (on|at) the front/, /games first/, /games up front/],
+    strong: [/\bgames (?:on|at) the front\b/, /\bgames first\b/, /\bgames up front\b/],
+    bare: [],
     action: { type: 'layout-preset', preset: 'games-first' }
   },
   {
     id: 'minimal-layout',
     label: 'Minimal layout',
-    patterns: [/minimal/, /no clutter/, /clean (it )?up/],
+    strong: [
+      /\bminimal(?:ist)? (?:layout|look|style|theme|mode)\b/,
+      /\bno clutter\b/,
+      /\bclean (?:it|this) up\b/,
+      /\bclean up (?:the |my )?(?:dashboard|screen|layout)\b/
+    ],
+    bare: [
+      { word: 'minimal', excludeNext: ['effort', 'amount', 'impact', 'changes', 'change', 'design'] },
+      // "buttons for clean up" yes; "a panel to clean up my
+      // downloads" no (next word is the thing being cleaned).
+      { word: 'clean up', excludeNext: ['my', 'the', 'your', 'a', 'an', 'this', 'that'] }
+    ],
     action: { type: 'layout-preset', preset: 'minimal' }
   },
   {
     id: 'lightweight',
     label: 'Lightweight mode',
-    patterns: [/lightweight/, /performance( mode)?/, /quiet mode/, /battery( saver| saving)?/, /make it (fast|faster|lag[- ]?free)/, /stop (it )?lagging/],
+    strong: [
+      /\blightweight mode\b/,
+      /\bperformance mode\b/,
+      /\bquiet mode\b/,
+      /\bbattery (?:saver|saving|mode)\b/,
+      /\bmake it (?:fast|faster|lag[- ]?free)\b/,
+      /\bstop (?:it )?lagging\b/
+    ],
+    bare: [
+      { word: 'lightweight', excludeNext: ['panel', 'card', 'design', 'app', 'version', 'layout'] },
+      { word: 'performance', excludeNext: ['stats', 'statistics', 'graph', 'graphs', 'monitor', 'monitoring', 'issues', 'problems'] },
+      { word: 'battery', excludeNext: ['level', 'percentage', 'percent', 'life', 'health', 'icon', 'indicator', 'status'] }
+    ],
     action: { type: 'toggle-lightweight', enabled: true }
   },
   {
     id: 'local-mode',
     label: 'Local AI',
-    patterns: [/local( mode| ai)?/, /offline( mode)?/],
+    strong: [/\blocal (?:mode|ai)\b/, /\boffline mode\b/],
+    bare: [
+      { word: 'local', excludeNext: ['weather', 'news', 'files', 'file', 'server', 'storage', 'network', 'time', 'area', 'shops', 'store'] },
+      { word: 'offline', excludeNext: ['games', 'files', 'file', 'maps', 'music', 'videos'] }
+    ],
     action: { type: 'set-ai-mode', mode: 'local' }
   },
   {
     id: 'cloud-mode',
     label: 'Cloud AI',
-    patterns: [/cloud( mode| ai)?/],
+    strong: [/\bcloud (?:mode|ai)\b/],
+    bare: [{ word: 'cloud', excludeNext: ['storage', 'drive', 'files', 'file', 'backup', 'server', 'service', 'services', 'gaming'] }],
     action: { type: 'set-ai-mode', mode: 'cloud' }
   },
   {
     id: 'hybrid-mode',
     label: 'Hybrid AI',
-    patterns: [/hybrid( mode| ai)?/],
+    strong: [/\bhybrid (?:mode|ai)\b/],
+    bare: [{ word: 'hybrid', excludeNext: ['car', 'cars', 'drive', 'app', 'work'] }],
     action: { type: 'set-ai-mode', mode: 'hybrid' }
   },
   {
     id: 'show-games',
     label: 'Show games',
-    patterns: [/show (the )?games/],
+    strong: [/\bshow (?:the )?games\b/],
+    bare: [],
     action: { type: 'show-widget', widget: 'games' }
   },
   {
     id: 'hide-games',
     label: 'Hide games',
-    patterns: [/hide (the )?games/],
+    strong: [/\bhide (?:the )?games\b/],
+    bare: [],
     action: { type: 'hide-widget', widget: 'games' }
   },
   {
     id: 'refresh-games',
     label: 'Refresh games',
-    patterns: [/refresh (the )?games/, /scan (for )?(new )?games/, /find (my )?games/],
+    strong: [/\brefresh (?:the )?games\b/, /\bscan (?:for )?(?:new )?games\b/, /\bfind (?:my )?games\b/],
+    bare: [],
     action: { type: 'refresh-games' }
   },
   {
     id: 'mute',
     label: 'Mute',
-    patterns: [/mute/],
+    strong: [/\bmute (?:button|mode)\b/],
+    // "buttons to mute" / "mute and dark mode" yes; "mute my phone
+    // while you do it" no.
+    bare: [{ word: 'mute', excludeNext: ['my', 'the', 'this', 'that', 'it', 'tv', 'phone', 'music', 'mic', 'microphone', 'notifications', 'yourself'] }],
     action: { type: 'set-volume', muted: true }
   },
   {
     id: 'reset-layout',
     label: 'Reset layout',
-    patterns: [/reset (the )?layout/],
+    strong: [/\breset (?:the )?(?:layout|dashboard|look)\b/],
+    bare: [],
     action: { type: 'reset-layout' }
   }
 ];
 
+const BARE_WORDS = new Set(
+  BUTTON_INTENTS.flatMap((intent) => intent.bare.map((b) => b.word))
+);
+
 // Phrases that ask for something the allowlist cannot do. Each is
 // reported back as "I can't put a button for that" instead of being
-// silently dropped or invented.
+// silently dropped or invented — but only when phrased as a
+// requested button (see unsupportedMatches).
 const UNSUPPORTED = [
-  { label: 'installing apps or games', patterns: [/install (a|an|the)?/] },
-  { label: 'uninstalling apps', patterns: [/uninstall/] },
-  { label: 'changing passwords', patterns: [/change (the|my)? ?password/, /new password/] },
-  { label: 'running a command', patterns: [/run (a )?command/, /open (a )?terminal/] },
-  { label: 'opening an app', patterns: [/open (an? )?(app|program|game)/] },
-  { label: 'launching a game', patterns: [/launch (a )?game/] },
-  { label: 'downloading files', patterns: [/download/] },
-  { label: 'deleting files', patterns: [/delete (a )?file/] },
-  { label: 'shutting down or restarting', patterns: [/shut ?down/, /restart (the )?(computer|pc|os)/, /reboot/] },
-  { label: 'changing API keys', patterns: [/api key/, /add (a )?key/] }
+  { label: 'installing apps or games', patterns: [/\binstall(?:ing)?\b/], excludeNext: ['button'] },
+  { label: 'uninstalling apps', patterns: [/\buninstall(?:ing)?\b/], excludeNext: [] },
+  { label: 'changing passwords', patterns: [/\bchange (?:the |my )?password\b/, /\bnew password\b/], excludeNext: [] },
+  { label: 'running a command', patterns: [/\brun (?:a )?command\b/, /\bopen (?:a )?terminal\b/], excludeNext: [] },
+  { label: 'opening an app', patterns: [/\bopen (?:an? )?(?:app|program|game)\b/], excludeNext: [] },
+  { label: 'launching a game', patterns: [/\blaunch (?:a )?(?:game|app)\b/], excludeNext: [] },
+  {
+    label: 'downloading files',
+    patterns: [/\bdownload(?:ing|s)?\b/],
+    excludeNext: ['speed', 'folder', 'history', 'manager', 'button']
+  },
+  { label: 'deleting files', patterns: [/\bdelete (?:a |the )?files?\b/], excludeNext: [] },
+  {
+    label: 'shutting down or restarting',
+    patterns: [/\bshut ?down\b/, /\brestart(?:ing)?\b/, /\breboot\b/],
+    excludeNext: ['button']
+  },
+  { label: 'changing API keys', patterns: [/\bapi keys?\b/, /\badd (?:a |an )?key\b/], excludeNext: [] }
 ];
 
-function titleFor(text) {
-  if (/performance|lightweight|quiet|battery|lag/.test(text)) return 'Performance';
-  if (/theme|dark|light|console/.test(text)) return 'Themes';
-  if (/games/.test(text)) return 'Games';
-  if (/ai mode|local|cloud|hybrid/.test(text)) return 'AI Mode';
+// Title follows the buttons actually made, not words that merely
+// appeared ("a lightweight panel with dark mode" is a Themes panel).
+function titleFor(buttons) {
+  const ids = new Set(buttons.map((b) => b.id));
+  if (ids.has('lightweight')) return 'Performance';
+  if (ids.has('dark-mode') || ids.has('light-mode') || ids.has('console-theme')) return 'Themes';
+  if (ids.has('games-first') || ids.has('show-games') || ids.has('hide-games') || ids.has('refresh-games')) {
+    return 'Games';
+  }
+  if (ids.has('local-mode') || ids.has('cloud-mode') || ids.has('hybrid-mode')) return 'AI Mode';
   return 'My Panel';
 }
 
@@ -138,22 +233,185 @@ function slug(text) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'panel';
 }
 
+const GREETING = /^(?:hey|hi|hello|yo|ok|okay|please|thanks|thank you)(?:\s+muse)?[,!.\s]+/;
+const REQUEST_QUESTION =
+  /^(?:can|could|will|would) you(?: please)? (?=(?:make|add|create|build|give)\b)/;
+const INFO_START =
+  /^(?:what|why|how|when|where|who|whom|which|does|do|did|is|are|was|were|should|can i|could i|explain|describe|tell me|talk about|i wonder|i was wondering|i want to know|i'd like to know|do you know|did you know|if|because|while|since)\b/;
+const NEGATION_BEFORE_TRIGGER =
+  /\b(?:don't|do not|dont|never|no longer)\b[^.!?;]{0,30}?\b(?:make|add|create|build|give|want|need|panel|card|buttons)\b/;
+
+/** Lowercase, strip quoted phrases (talked about, not issued). */
+function normalise(message) {
+  let text = message
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+  text = text
+    .replace(/"[^"]*"|“[^”]*”/g, ' ')
+    .replace(/(^|\s)'[^']+'/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  while (GREETING.test(text)) text = text.replace(GREETING, '').trim();
+  return text;
+}
+
+/**
+ * The part of the message buttons may be read from: everything after
+ * the trigger, limited to the first sentence plus any following
+ * sentence that plainly continues the button list.
+ */
+function requestScope(text, triggerEnd) {
+  const tail = text.slice(triggerEnd).replace(/[?]+$/, '').trim();
+  const sentences = tail.split(/(?<=[.!;])\s+/);
+  const kept = [sentences[0] || ''];
+  for (const sentence of sentences.slice(1)) {
+    if (/^(?:buttons?|with|for|and|also add|add)\b/.test(sentence)) kept.push(sentence);
+    else break;
+  }
+  return kept.join(' ');
+}
+
+/** Word/comma tokens with their offsets, for context checks. */
+function tokensOf(scope) {
+  const tokens = [];
+  for (const match of scope.matchAll(/[a-z']+|,/g)) {
+    tokens.push({ word: match[0], index: match.index });
+  }
+  return tokens;
+}
+
+/** True when a match at `index` is refused just before it. */
+function negatedAt(tokens, index) {
+  const before = tokens.filter((t) => t.index < index).slice(-3).map((t) => t.word);
+  // Only the words since the last list separator count: in "buttons
+  // for dark mode and no clutter" the "no" belongs to clutter.
+  const sinceSeparator = [];
+  for (const word of before) {
+    if (word === ',' || word === 'and' || word === 'or') sinceSeparator.length = 0;
+    else sinceSeparator.push(word);
+  }
+  return sinceSeparator.some((w) => ['not', 'no', 'never', 'without', "don't"].includes(w));
+}
+
+function strongMatches(scope, tokens, patterns) {
+  for (const pattern of patterns) {
+    const re = new RegExp(pattern.source, 'g');
+    for (const match of scope.matchAll(re)) {
+      if (!negatedAt(tokens, match.index)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * A bare word counts as a button only inside a clear enumeration:
+ * introduced by for/with/and/or/to/a comma, followed by
+ * and/or/button/end-of-list, or sitting next to another bare button
+ * word. It never counts after an article/possessive ("a dark blue
+ * background", "my local weather") or before an excluded noun.
+ */
+function bareWordMatches(scope, tokens, { word, excludeNext }) {
+  const parts = word.split(' ');
+  for (let i = 0; i + parts.length <= tokens.length; i += 1) {
+    if (!parts.every((part, j) => tokens[i + j].word === part)) continue;
+    const prev = tokens[i - 1]?.word;
+    const next = tokens[i + parts.length]?.word;
+    if (next && excludeNext.includes(next)) continue;
+    if (prev && ['a', 'an', 'the', 'my', 'your', 'this', 'that'].includes(prev)) continue;
+    if (negatedAt(tokens, tokens[i].index)) continue;
+    const introduced = prev === undefined || [',', 'for', 'with', 'and', 'or', 'to', 'button', 'buttons'].includes(prev);
+    const listed =
+      next === undefined ||
+      [',', 'and', 'or', 'button', 'buttons', 'please'].includes(next) ||
+      BARE_WORDS.has(next);
+    if (introduced && listed) return true;
+    // "dark and light" mid-list: followed by a list joiner is enough
+    // even when the introducer was further back.
+    if (next === 'and' || next === 'or' || next === ',') return true;
+  }
+  return false;
+}
+
+/**
+ * Unsupported asks only count in the clause that requests buttons,
+ * phrased as a button ask ("buttons to install Steam", "a button
+ * for downloading files") — not as a word in a later aside ("…for
+ * dark mode, my api key expired", "a panel for my download folder").
+ */
+function unsupportedMatches(scope, tokens, item) {
+  // Cut the scope at a new clause about something else.
+  const clause = scope.split(
+    /[.;]|\bbut\b|\bwhile\b|\bbecause\b|,\s*(?=(?:i|my|it|he|she|they|we)\b)|\bi (?:need|want|have|am|was)\b/
+  )[0];
+  for (const pattern of item.patterns) {
+    const re = new RegExp(pattern.source, 'g');
+    for (const match of clause.matchAll(re)) {
+      const before = tokens.filter((t) => t.index < match.index);
+      const prevWords = before.slice(-4).map((t) => t.word);
+      const next = tokens.find((t) => t.index >= match.index + match[0].length)?.word;
+      if (next && item.excludeNext.includes(next)) continue;
+      if (negatedAt(tokens, match.index)) continue;
+      const subjectBefore = ['i', 'you', 'he', 'she', 'they', 'we'].includes(prevWords[prevWords.length - 1]);
+      const buttonContext = prevWords.some((w) =>
+        [',', 'button', 'buttons', 'to', 'for', 'and', 'or'].includes(w)
+      );
+      if (buttonContext && !subjectBefore) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Parse a chat message for a panel request.
  * Returns null when it is not one, otherwise
  * { title, buttons: [{ id, label, action }], skipped: [labels] }.
  * Buttons are always allowlisted actions; anything else lands in
- * `skipped` with a plain-words label.
+ * `skipped` with a plain-words label. A trigger with neither buttons
+ * nor skipped asks returns null so ordinary chat falls through.
  */
 export function parsePanelRequest(message) {
   if (typeof message !== 'string' || !message.trim()) return null;
-  const text = message.toLowerCase();
-  if (!TRIGGER.some((re) => re.test(text))) return null;
+  const text = normalise(message);
+  if (!text) return null;
+
+  const isRequestQuestion = REQUEST_QUESTION.test(text);
+  if (!isRequestQuestion && INFO_START.test(text)) return null;
+
+  const trigger = TRIGGER.exec(text);
+  if (!trigger) return null;
+
+  // "don't make a panel…" / "never add buttons…" refuse the panel
+  // itself; a negation after the trigger only refuses that button.
+  const beforeTrigger = text
+    .slice(0, trigger.index)
+    .replace(/\bnever mind\b/g, ' ')
+    .replace(/\bdon't worry\b/g, ' ');
+  if (NEGATION_BEFORE_TRIGGER.test(beforeTrigger + ' panel')) return null;
+  if (/\b(?:don't|do not|dont|never)\s*$/.test(beforeTrigger.trimEnd() + ' ')) return null;
+
+  // A trailing "?" needs request shape: "can you make me a panel…?"
+  // or an imperative start, not "a panel with buttons for dark?".
+  if (
+    text.endsWith('?') &&
+    !isRequestQuestion &&
+    !/^(?:make|add|create|build|give|i (?:want|need|'d like|would like))\b/.test(text)
+  ) {
+    return null;
+  }
+
+  const scope = requestScope(text, trigger.index + trigger[0].length);
+  const tokens = tokensOf(scope);
 
   const buttons = [];
   const seen = new Set();
   for (const intent of BUTTON_INTENTS) {
-    if (intent.patterns.some((re) => re.test(text)) && !seen.has(intent.id)) {
+    if (seen.has(intent.id)) continue;
+    const matched =
+      strongMatches(scope, tokens, intent.strong) ||
+      intent.bare.some((bare) => bareWordMatches(scope, tokens, bare));
+    if (matched) {
       seen.add(intent.id);
       buttons.push({ id: intent.id, label: intent.label, action: { ...intent.action } });
     }
@@ -161,10 +419,12 @@ export function parsePanelRequest(message) {
 
   const skipped = [];
   for (const item of UNSUPPORTED) {
-    if (item.patterns.some((re) => re.test(text))) skipped.push(item.label);
+    if (unsupportedMatches(scope, tokens, item)) skipped.push(item.label);
   }
 
-  return { title: titleFor(text), buttons, skipped };
+  if (buttons.length === 0 && skipped.length === 0) return null;
+
+  return { title: titleFor(buttons), buttons, skipped };
 }
 
 /**

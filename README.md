@@ -532,7 +532,7 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 
 - [x] Web-based UI dashboard
 - [ ] Voice command support (module exists, not wired into kernel/dashboard yet)
-- [x] System command execution
+- [ ] System command execution (hardened module exists in `src/execution/`, deliberately not wired into the server/chat yet — see the warning header in that file)
 - [x] **Bootable USB/ISO creation (bare metal boot)**
 - [ ] Docker containerization
 - [x] Local AI inference engine (Ollama-backed, with mock fallback)
@@ -575,7 +575,7 @@ ai-os-kernel/
 │   ├── personalization/
 │   │   └── personalizer.js  # COMPUTER CUSTOMIZATION AI
 │   ├── execution/
-│   │   └── command-runner.js  # System command execution
+│   │   └── command-runner.js  # Latent, hardened, NOT wired into server
 │   ├── ui/
 │   │   ├── dashboard.html # Web dashboard
 │   │   └── assets/       # CSS, images, icons
