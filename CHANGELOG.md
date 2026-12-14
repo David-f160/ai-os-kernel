@@ -37,7 +37,21 @@ boots, and a fresh clone starts with one command.
   deliberately unwired.
 
 ### Verified
-- 256 automated tests.
+- First-boot console banner on the USB image (dashboard URL with the
+  real LAN IP, AI status, free-key steps, shutdown) instead of a
+  bare shell. A graphical kiosk browser was assessed and rejected:
+  hundreds of MB and the heaviest thing on a weak PC, while the
+  dashboard is a ~79 KB page a phone renders for free.
+- Hardening round: provider response bodies capped at 2 MiB,
+  reported speech ("my friend told me to make it dark") no longer
+  restyles, hardware/WiFi/music/games/panels reads authenticated
+  once a key exists, music track ids salted per install, vault
+  mutations locked + reloaded so two processes can't drop keys.
+- Performance: dashboard gzipped (76% smaller on the wire) with
+  ETag revalidation, games/WiFi-status caching, clock/music/poll
+  wake-ups reduced. Accessibility: landmarks, skip link, labels,
+  focus, reduced motion, ≥4.5:1 contrast on builtin themes.
+- 284 automated tests.
 - USB image and ISO built and booted in QEMU (BIOS + UEFI): reaches
   the AI OS service, `/api/health` healthy, dashboard HTTP 200.
 - Dashboard screenshot-verified desktop / Light / mobile.

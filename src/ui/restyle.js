@@ -14,7 +14,10 @@
  *   commands. Request questions ("can you make it dark?") still work.
  * - Negations ("don't make it dark", "I don't want dark mode") never
  *   apply the thing being refused.
- * - Quoted / reported phrases are stripped before matching.
+ * - Quoted phrases are stripped before matching, and reported
+ *   speech ("my friend told me to make it dark", "he wants me to
+ *   reset the layout") is chat, not a command — see
+ *   reported-speech.js. Direct requests still parse.
  * - Bare or risky phrases ("minimal", "dark mode", "big tiles",
  *   "no games", "clean up", "back to the default") only count as a
  *   short direct command or with dashboard/screen framing — never as
@@ -33,6 +36,7 @@
  */
 
 import { BUILTIN_THEMES } from './themes.js';
+import { isReportedSpeech } from './reported-speech.js';
 
 // Anchor for "short direct command" patterns: start of the message
 // (after wrapper stripping) or start of a sentence/clause, with an
@@ -210,6 +214,12 @@ function commandText(message) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!text) return null;
+
+  // Reported speech is being talked about, not issued: "my friend
+  // told me to make it dark" must not restyle anything. Checked
+  // before wrapper stripping so no lead-in can launder it into a
+  // direct command.
+  if (isReportedSpeech(text)) return null;
 
   while (GREETING.test(text)) text = text.replace(GREETING, '').trim();
   // "when you get a chance, make it dark" / "if you can, ..." are

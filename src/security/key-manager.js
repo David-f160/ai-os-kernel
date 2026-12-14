@@ -8,9 +8,8 @@
 import crypto from 'crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync } from 'fs';
 import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { configsDir, withFileLockSync } from '../core/config-paths.js';
+import { discardBodyCapped } from '../core/http-body.js';
 
 // Encryption algorithm: AES-256-GCM with PBKDF2 key derivation
 const ALGORITHM = 'aes-256-gcm';
@@ -122,8 +121,11 @@ export function writeFileAtomic600(path, contents) {
 
 export class KeyManager {
   constructor(options = {}) {
-    this.keysPath = options.keysPath || join(__dirname, '../..', 'configs', 'keys.enc');
-    this.masterKeyPath = options.masterKeyPath || join(__dirname, '../..', 'configs', '.master.key');
+    // configsDir() honours AI_OS_CONFIG_DIR like every other config
+    // store; the old hard-coded repo configs/ path meant a portable /
+    // throwaway config dir still wrote the vault into the repo.
+    this.keysPath = options.keysPath || join(configsDir(), 'keys.enc');
+    this.masterKeyPath = options.masterKeyPath || join(configsDir(), '.master.key');
     this.keys = [];
     this.masterKey = null;
     this.initialized = false;
@@ -134,6 +136,58 @@ export class KeyManager {
     // add. The master key is already in memory, so cached plaintext
     // does not widen the exposure beyond process memory itself.
     this._decryptedCache = null;
+    // Multi-process safety: vault mutations (and first-run master
+    // key creation) run under a mkdir lockfile next to keys.enc and
+    // reload the vault from disk inside the lock, so two AI OS
+    // processes cannot silently clobber each other's saved keys.
+    // See withFileLockSync in src/core/config-paths.js. Options
+    // exist so tests can use short timeouts.
+    this._lockTimeoutMs = options.lockTimeoutMs ?? 10_000;
+    this._lockStaleMs = options.lockStaleMs ?? 30_000;
+    this._vaultLockHeld = false;
+  }
+
+  /**
+   * Run a synchronous vault critical section under the cross-process
+   * lock. Re-entrant for the same instance (nested calls just run).
+   * The section must not await — see withFileLockSync.
+   */
+  _withVaultLock(fn) {
+    if (this._vaultLockHeld) return fn();
+    this._vaultLockHeld = true;
+    try {
+      return withFileLockSync(`${this.keysPath}.lock`, fn, {
+        timeoutMs: this._lockTimeoutMs,
+        staleMs: this._lockStaleMs,
+        label: 'API key vault'
+      });
+    } finally {
+      this._vaultLockHeld = false;
+    }
+  }
+
+  /**
+   * One locked read-modify-write of the vault: reload the current
+   * on-disk key list (another process may have changed it since we
+   * loaded), apply `mutator` to this.keys, then save atomically.
+   * If the mutator returns false, nothing is saved (no-op). On any
+   * failure, memory is restored to the on-disk state.
+   */
+  _mutateVault(mutator) {
+    return this._withVaultLock(() => {
+      this.keys = this._readKeysFromDisk();
+      this._decryptedCache = null;
+      const onDisk = this.keys;
+      try {
+        const result = mutator();
+        if (result !== false) this._saveKeysSync();
+        return result;
+      } catch (error) {
+        this.keys = onDisk; // memory must match disk if the save failed
+        this._decryptedCache = null;
+        throw error;
+      }
+    });
   }
 
   /**
@@ -165,11 +219,15 @@ export class KeyManager {
       mkdirSync(configDir, { recursive: true, mode: 0o700 });
     }
 
-    // Load or generate master key
-    this.masterKey = await this._loadOrGenerateMasterKey();
-
-    // Load encrypted keys
-    await this._loadKeys();
+    // Load-or-generate the master key and load the vault under the
+    // cross-process lock: two first-run processes racing here would
+    // otherwise generate different master keys, and the loser's
+    // vault would become unreadable.
+    this._withVaultLock(() => {
+      this.masterKey = this._loadOrGenerateMasterKey();
+      this.keys = this._readKeysFromDisk();
+      this._decryptedCache = null;
+    });
 
     this.initialized = true;
     console.log('[KeyManager] Initialized with', this.keys.length, 'API keys');
@@ -178,7 +236,7 @@ export class KeyManager {
   /**
    * Load or generate master encryption key
    */
-  async _loadOrGenerateMasterKey() {
+  _loadOrGenerateMasterKey() {
     const passphrase = process.env.AI_OS_MASTER_KEY;
     if (existsSync(this.masterKeyPath)) {
       // An existing master key file that will not decrypt almost
@@ -211,12 +269,14 @@ export class KeyManager {
   }
 
   /**
-   * Load encrypted keys from disk
+   * Read + decrypt the vault from disk and return the key list.
+   * Returns [] when no vault file exists yet. Throws (never returns
+   * a silently-empty list) when the file exists but will not
+   * decrypt, so a caller can never overwrite a recoverable vault.
    */
-  async _loadKeys() {
+  _readKeysFromDisk() {
     if (!existsSync(this.keysPath)) {
-      this.keys = [];
-      return;
+      return [];
     }
 
     let parsed;
@@ -238,16 +298,21 @@ export class KeyManager {
     if (!Array.isArray(parsed)) {
       throw new Error('[KeyManager] configs/keys.enc did not contain a key list — refusing to overwrite it.');
     }
-    this.keys = parsed;
+    return parsed;
   }
 
   /**
-   * Save keys to disk (encrypted)
+   * Save keys to disk (encrypted). Synchronous so it can run inside
+   * the vault lock; _saveKeys() is the async-shaped alias.
    */
-  async _saveKeys() {
+  _saveKeysSync() {
     this._decryptedCache = null;
     const encrypted = this._encrypt(JSON.stringify(this.keys), this.masterKey);
     writeFileAtomic600(this.keysPath, encrypted);
+  }
+
+  async _saveKeys() {
+    this._saveKeysSync();
   }
 
   /** Number of stored keys, without decrypting any of them. */
@@ -309,55 +374,47 @@ export class KeyManager {
     if (!Number.isFinite(priority)) {
       throw new Error('priority must be a number');
     }
-    if (this.keys.length >= MAX_VAULT_KEYS) {
-      throw new Error(`Key vault is full (${MAX_VAULT_KEYS} keys max) — remove a key before adding another`);
-    }
-
-    const keyEntry = {
-      id: crypto.randomUUID(),
-      provider: keyData.provider,
-      key: await this._encrypt(keyData.key, this.masterKey),
-      apiUrl: effectiveApiUrl,
-      createdAt: new Date().toISOString(),
-      lastUsed: null,
-      enabled: true,
-      priority: Math.max(-100, Math.min(100, Math.round(priority))),
-      // Optional model override (required for custom providers,
-      // whose model list is empty). Not a secret.
-      model: typeof keyData.model === 'string' && keyData.model.trim() ? keyData.model.trim() : null
-    };
-
-    const before = this.keys;
-    this.keys = [...before, keyEntry].sort((a, b) => b.priority - a.priority);
-    try {
-      await this._saveKeys();
-    } catch (e) {
-      this.keys = before; // memory must match disk if the save failed
-      throw e;
-    }
+    // Locked read-modify-write: the cap check and the append run
+    // against the freshest on-disk vault, so a key another process
+    // just saved is preserved instead of clobbered.
+    const keyId = this._mutateVault(() => {
+      if (this.keys.length >= MAX_VAULT_KEYS) {
+        throw new Error(`Key vault is full (${MAX_VAULT_KEYS} keys max) — remove a key before adding another`);
+      }
+      const keyEntry = {
+        id: crypto.randomUUID(),
+        provider: keyData.provider,
+        key: this._encrypt(keyData.key, this.masterKey),
+        apiUrl: effectiveApiUrl,
+        createdAt: new Date().toISOString(),
+        lastUsed: null,
+        enabled: true,
+        priority: Math.max(-100, Math.min(100, Math.round(priority))),
+        // Optional model override (required for custom providers,
+        // whose model list is empty). Not a secret.
+        model: typeof keyData.model === 'string' && keyData.model.trim() ? keyData.model.trim() : null
+      };
+      this.keys = [...this.keys, keyEntry].sort((a, b) => b.priority - a.priority);
+      return keyEntry.id;
+    });
     console.log('[KeyManager] Added key for provider:', keyData.provider);
-    return keyEntry.id;
+    return keyId;
   }
 
   /**
    * Remove an API key by ID
    */
   async removeKey(id) {
-    const index = this.keys.findIndex(k => k.id === id);
-    if (index === -1) {
-      throw new Error('Key not found');
-    }
-
-    const removed = this.keys[index];
-    const before = this.keys;
-    this.keys = before.filter((_, i) => i !== index);
-    try {
-      await this._saveKeys();
-    } catch (e) {
-      this.keys = before;
-      throw e;
-    }
-    console.log('[KeyManager] Removed key for provider:', removed.provider);
+    const removedProvider = this._mutateVault(() => {
+      const index = this.keys.findIndex(k => k.id === id);
+      if (index === -1) {
+        throw new Error('Key not found');
+      }
+      const removed = this.keys[index];
+      this.keys = this.keys.filter((_, i) => i !== index);
+      return removed.provider;
+    });
+    console.log('[KeyManager] Removed key for provider:', removedProvider);
     return true;
   }
 
@@ -517,11 +574,16 @@ export class KeyManager {
    * Update last used timestamp for a key
    */
   async touchKey(id) {
-    const key = this.keys.find(k => k.id === id);
-    if (key) {
+    // Locked reload-then-save like every vault mutation: touching a
+    // timestamp must never resurrect a stale key list over another
+    // process's newer vault. A key another process already removed
+    // is a no-op (returns false from the mutator = skip the save).
+    this._mutateVault(() => {
+      const key = this.keys.find(k => k.id === id);
+      if (!key) return false;
       key.lastUsed = new Date().toISOString();
-      await this._saveKeys();
-    }
+      return true;
+    });
   }
 
   /**
@@ -550,13 +612,18 @@ export class KeyManager {
         redirect: 'error',
         signal: AbortSignal.timeout(10000)
       });
-      // Consume the body so the connection can close cleanly.
-      await response.text().catch(() => '');
+      // Discard the body with a size cap so the connection can
+      // close cleanly without buffering an unbounded /models list
+      // from a broken or hostile endpoint. The body content is
+      // never shown, so truncation does not change the verdict —
+      // it is reported honestly as bodyTruncated.
+      const bodyTruncated = await discardBodyCapped(response);
 
       return {
         success: response.ok,
         provider: keyData.provider,
         status: response.status,
+        ...(bodyTruncated ? { bodyTruncated: true } : {}),
         ...(response.ok ? {} : { error: `Provider answered HTTP ${response.status} — key may be invalid, or this endpoint has no /models route` })
       };
     } catch (e) {
@@ -586,14 +653,10 @@ export class KeyManager {
    * Wipe all keys (for cleanup)
    */
   async clear() {
-    const before = this.keys;
-    this.keys = [];
-    try {
-      await this._saveKeys();
-    } catch (e) {
-      this.keys = before;
-      throw e;
-    }
+    this._mutateVault(() => {
+      this.keys = [];
+      return true;
+    });
     console.log('[KeyManager] All keys cleared');
   }
 }

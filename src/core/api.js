@@ -11,6 +11,7 @@
 import express from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { configsDir, writeJsonAtomic } from './config-paths.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -155,12 +156,23 @@ export function initAPI(app, systemState) {
       retryAfterSeconds
     });
   }
+  // GETs that reveal this PC (hardware, WiFi networks/IP, music
+  // library, installed games, custom panels) require auth once a
+  // key exists — see the inventory comment at the routes below.
+  // They also count against the stricter mutation bucket and the
+  // failed-auth lockout, like key-list reads: each is a
+  // key-guessing oracle once auth is on.
+  const SENSITIVE_GET_PATHS = new Set([
+    '/api/hardware', '/api/wifi/status', '/api/wifi/scan',
+    '/api/music', '/api/games', '/api/panels'
+  ]);
   app.use((req, res, next) => {
     if (rateLimitOff || !req.path.startsWith('/api/')) return next();
     const ip = clientKey(req);
     const isRead = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
     const isKeyPath = req.path === '/api/key' || req.path === '/api/keys' ||
-      req.path.startsWith('/api/keys/') || req.path === '/api/providers';
+      req.path.startsWith('/api/keys/') || req.path === '/api/providers' ||
+      (isRead && SENSITIVE_GET_PATHS.has(req.path));
     // Failed-auth lockout: blocks mutations and key-list reads (the
     // key-guessing oracles) but leaves dashboard polling reads up.
     if (!isRead || isKeyPath) {
@@ -250,13 +262,89 @@ export function initAPI(app, systemState) {
 
   // Serve the widget dashboard from the kernel itself, so the look
   // you pick is the look you get at http://localhost:3000/.
+  // The dashboard is one ~76 KB HTML file; gzipped it is ~17 KB.
+  // Compress once and cache in memory (keyed by mtime+size, so an
+  // edited dashboard is picked up) instead of adding a compression
+  // dependency or re-compressing per request on a weak PC. API JSON
+  // is tiny and stays uncompressed — CPU there buys nothing.
+  // Cache-Control: no-cache + ETag means reloads revalidate cheaply
+  // (304, no body) but never serve a stale dashboard after an update.
+  const dashboardPath = join(__dirname, '..', 'ui', 'dashboard.html');
+  let dashboardCache = null;
+  function dashboardPayload() {
+    const stat = statSync(dashboardPath);
+    const stamp = `${stat.mtimeMs}:${stat.size}`;
+    if (!dashboardCache || dashboardCache.stamp !== stamp) {
+      const body = readFileSync(dashboardPath);
+      dashboardCache = {
+        stamp,
+        body,
+        gzipped: gzipSync(body, { level: 6 }),
+        etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"`
+      };
+    }
+    return dashboardCache;
+  }
+  function serveDashboard(req, res) {
+    let payload;
+    try {
+      payload = dashboardPayload();
+    } catch {
+      return res.status(500).json({ error: 'Dashboard file is missing' });
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('ETag', payload.etag);
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (req.headers['if-none-match'] === payload.etag) {
+      return res.status(304).end();
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      res.setHeader('Content-Encoding', 'gzip');
+      return res.end(req.method === 'HEAD' ? undefined : payload.gzipped);
+    }
+    return res.end(req.method === 'HEAD' ? undefined : payload.body);
+  }
+  app.get(['/', '/dashboard.html'], serveDashboard);
   app.use(express.static(join(__dirname, '..', 'ui')));
-  app.get('/', (req, res) => {
-    res.sendFile(join(__dirname, '..', 'ui', 'dashboard.html'));
-  });
 
-  // Hardware info endpoint
-  app.get('/api/hardware', (req, res) => {
+  // ---- Unauthenticated GET inventory (reviewed 2026-12-14) ----
+  // Auth here means validateApiKey: open during first-run bootstrap
+  // (no key configured yet), required once any key exists. The
+  // dashboard sends its stored/unlocked key as x-api-key on every
+  // API call, so normal unlocked use is unaffected; before unlock
+  // the shell still renders from the open reads below and the
+  // sensitive widgets simply show as unavailable. The Host guard
+  // above mitigates DNS rebinding for everything that stays open.
+  //
+  // Require auth (reveal this PC / the user's stuff):
+  //   /api/hardware       CPU/GPU/RAM/OS fingerprint
+  //   /api/wifi/status    connected SSID + LAN IP
+  //   /api/wifi/scan      nearby SSIDs (location-revealing)
+  //   /api/music          track titles + folder names
+  //   /api/games          installed game names
+  //   /api/panels         panel titles/descriptions (user's words)
+  //   /api/keys, /api/providers (already authenticated)
+  // Stay open (needed to render the dashboard before unlock, and
+  // reveal nothing beyond the look/settings names):
+  //   / + static UI files, /api/themes, /api/themes/:id/export,
+  //   /api/layout, /api/presets, /api/performance
+  // Stay open, stripped to the minimum:
+  //   /api/health         status + timestamp only (no uptime)
+  //   /api/ai/status      backend/model/provider names only — the
+  //                       Ollama host URL is config detail and is
+  //                       no longer exposed
+  //   /api/music/:id/stream
+  //                       an <audio> element cannot send an auth
+  //                       header, and putting the key in the URL
+  //                       would leak it into history/logs. Instead
+  //                       track ids are salted with a per-install
+  //                       secret (see src/music/library.js), so an
+  //                       id is an unguessable capability that only
+  //                       the authenticated list endpoint reveals.
+
+  // Hardware info endpoint (authenticated: machine fingerprint)
+  app.get('/api/hardware', validateApiKey, (req, res) => {
     res.json({
       status: 'ok',
       hardware: systemState.hardware,
@@ -278,7 +366,8 @@ export function initAPI(app, systemState) {
       version: systemState.ai?.version || null,
       mode: info?.mode || 'hybrid',
       backend: info?.backend || 'mock',
-      ollamaHost: info?.host || null,
+      // ollamaHost deliberately not exposed: the configured host
+      // URL is config detail the pre-unlock dashboard never needs.
       ollamaReachable: info?.ollamaReachable ?? false,
       cloudConfigured: info?.cloudConfigured ?? false,
       cloudProvider: info?.cloudProvider || null,
@@ -294,9 +383,24 @@ export function initAPI(app, systemState) {
   // a real manager for this platform. Tests inject a stub.
   const network = systemState.network || (systemState.network = createNetworkManager());
 
-  app.get('/api/wifi/status', async (req, res) => {
+  // WiFi status shells out to nmcli/netsh (~10-30 ms, more on a weak
+  // PC) and the dashboard re-asks on every refresh (theme change,
+  // widget move, ...). Cache for 3 s — the default widget refresh
+  // interval — so refresh bursts don't spawn a subprocess each time.
+  // A connect attempt clears the cache, so the post-connect status
+  // the dashboard asks for is always fresh. ?refresh=1 bypasses.
+  let wifiStatusCache = null;
+  app.get('/api/wifi/status', validateApiKey, async (req, res) => {
+    if (req.query.refresh !== '1' && wifiStatusCache &&
+        Date.now() - wifiStatusCache.at < 3000) {
+      res.setHeader('X-AI-OS-Cache', 'hit');
+      return res.json(wifiStatusCache.body);
+    }
     try {
-      res.json(await network.getStatus());
+      const body = await network.getStatus();
+      wifiStatusCache = { at: Date.now(), body };
+      res.setHeader('X-AI-OS-Cache', 'miss');
+      res.json(body);
     } catch {
       res.json({
         available: false, connected: false, ssid: null, signal: null,
@@ -307,7 +411,7 @@ export function initAPI(app, systemState) {
     }
   });
 
-  app.get('/api/wifi/scan', async (req, res) => {
+  app.get('/api/wifi/scan', validateApiKey, async (req, res) => {
     try {
       res.json(await network.scan());
     } catch {
@@ -333,6 +437,7 @@ export function initAPI(app, systemState) {
     if (passwordError) return res.status(400).json({ error: passwordError });
 
     let result;
+    wifiStatusCache = null; // status must be fresh after a connect
     try {
       result = await network.connect(ssid, password || '');
     } catch {
@@ -355,7 +460,7 @@ export function initAPI(app, systemState) {
   const musicLibrary = systemState.musicLibrary ||
     (systemState.musicLibrary = createMusicLibrary());
 
-  app.get('/api/music', async (req, res) => {
+  app.get('/api/music', validateApiKey, async (req, res) => {
     try {
       res.json(await musicLibrary.list(req.query.refresh === '1'));
     } catch {
@@ -367,6 +472,9 @@ export function initAPI(app, systemState) {
     }
   });
 
+  // Stream stays unauthenticated by design (see inventory above):
+  // ids are salted capabilities, only revealed by the authenticated
+  // list endpoint, and an <audio> element cannot send a header.
   app.get('/api/music/:id/stream', async (req, res) => {
     const track = await musicLibrary.resolveTrack(req.params.id).catch(() => null);
     if (!track) return res.status(404).json({ error: 'Unknown track' });
@@ -714,8 +822,10 @@ export function initAPI(app, systemState) {
   });
 
   // ---- Customization: themes, layout, games ----
-  // Reads are open (like /api/presets); anything that changes the look
-  // or launches a game requires auth once a key exists.
+  // Theme/layout reads stay open so the dashboard renders its look
+  // before unlock (see the GET inventory above); the games list,
+  // and anything that changes the look or launches a game, requires
+  // auth once a key exists.
 
   // List themes, with the current one in full (including its CSS vars,
   // so the dashboard can apply it without a second call).
@@ -790,15 +900,33 @@ export function initAPI(app, systemState) {
   });
 
   // Games actually installed on this machine (Steam + .desktop files).
-  app.get('/api/games', (req, res) => {
+  // Authenticated: the installed-games list is the user's.
+  // Scanning walks Steam folders + .desktop dirs synchronously
+  // (~10 ms here, worse with many games / a slow disk) and the
+  // dashboard re-asks on every refresh, so cache the scan for 15 s.
+  // Installing a game and reloading still picks it up within 15 s,
+  // and ?refresh=1 forces a rescan. Launch uses the last scan either
+  // way, exactly as before.
+  let gamesCache = null;
+  app.get('/api/games', validateApiKey, (req, res) => {
+    if (req.query.refresh !== '1' && gamesCache &&
+        Date.now() - gamesCache.at < 15000) {
+      res.setHeader('X-AI-OS-Cache', 'hit');
+      return res.json(gamesCache.body);
+    }
     const result = scanGames();
     systemState.games = result.games;
+    gamesCache = {
+      at: Date.now(),
+      body: {
+        ...result,
+        games: result.games.map(({ id, name, source }) => ({ id, name, source }))
+      }
+    };
+    res.setHeader('X-AI-OS-Cache', 'miss');
     // Absolute paths stay server-side (launch needs them); the API
     // only exposes id/name/source.
-    res.json({
-      ...result,
-      games: result.games.map(({ id, name, source }) => ({ id, name, source }))
-    });
+    res.json(gamesCache.body);
   });
 
   // Launch a game by id — only ids from the last scan are accepted,
@@ -815,8 +943,9 @@ export function initAPI(app, systemState) {
   // from the allowlist in src/ui/panels.js. Definitions are validated
   // server-side — an unknown action is a 400 and is never stored.
 
-  // List custom panels.
-  app.get('/api/panels', (req, res) => {
+  // List custom panels. Authenticated: titles/descriptions carry
+  // the user's own words from their panel requests.
+  app.get('/api/panels', validateApiKey, (req, res) => {
     res.json({ panels: panelManager.listPanels() });
   });
 
@@ -868,11 +997,10 @@ export function initAPI(app, systemState) {
     }
   });
 
-  // Health check
+  // Health check — open, minimal: no uptime/process detail.
   app.get('/api/health', (req, res) => {
     res.json({
       status: 'healthy',
-      uptime: process.uptime(),
       timestamp: new Date().toISOString()
     });
   });

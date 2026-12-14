@@ -161,7 +161,7 @@ describe('rate limiting', () => {
     }
   });
 
-  it('repeated wrong keys lock out mutations (even with the right key) but not reads', async () => {
+  it('repeated wrong keys lock out mutations (even with the right key) but not open reads', async () => {
     const { server, base } = await startServer(makeState({ apiKey: FAKE_KEY }), {
       AI_OS_RATE_LIMIT_AUTH_FAIL_MAX: '3'
     });
@@ -176,9 +176,13 @@ describe('rate limiting', () => {
       // Key-list reads are a guessing oracle, so they lock too...
       const keys = await fetch(`${base}/api/keys`, { headers: { 'x-api-key': FAKE_KEY } });
       assert.equal(keys.status, 429);
-      // ...but plain dashboard polling stays up.
-      const status = await fetch(`${base}/api/wifi/status`);
-      assert.equal(status.status, 200);
+      // ...and so do the authenticated sensitive reads (WiFi status
+      // reveals SSID/IP and is the same guessing oracle)...
+      const status = await fetch(`${base}/api/wifi/status`, { headers: { 'x-api-key': FAKE_KEY } });
+      assert.equal(status.status, 429);
+      // ...but plain open dashboard polling stays up.
+      const layout = await fetch(`${base}/api/layout`);
+      assert.equal(layout.status, 200);
     } finally {
       await stopServer(server);
     }
@@ -354,9 +358,12 @@ describe('vault key cap', () => {
       masterKeyPath: join(dir, '.master.key')
     });
     await km.initialize();
-    // Seed the in-memory set to the cap (entries are never decrypted
-    // on the refusal path, so placeholders are enough).
+    // Seed the vault to the cap (entries are never decrypted on the
+    // refusal path, so placeholders are enough). The seed goes on
+    // disk as well as in memory: vault mutations reload from disk
+    // under the cross-process lock, so disk is the source of truth.
     km.keys = Array.from({ length: MAX_VAULT_KEYS }, (_, i) => ({ id: `seed-${i}` }));
+    writeFileSync(join(dir, 'keys.enc'), km._encrypt(JSON.stringify(km.keys), km.masterKey));
     await assert.rejects(
       km.addKey({
         provider: 'custom',

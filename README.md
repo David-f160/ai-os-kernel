@@ -19,7 +19,9 @@ npm install
 npm start
 ```
 
-Then open http://127.0.0.1:3000/ — that's the dashboard. First run
+Then open http://127.0.0.1:3000/ — that's the dashboard (the
+terminal also prints the address, whether the AI is real or the
+labelled demo, and how to stop). First run
 generates your local secrets into `configs/secrets.env` (private,
 gitignored, never printed); keep that file, it unlocks your
 encrypted API-key vault. Add a free key in the **API Keys** widget
@@ -473,7 +475,7 @@ Understood requests include: "make me a panel with buttons for dark mode and gam
 - Apply a layout preset (games-first, or minimal — only chat and clock)
 - Show or hide a named widget
 - Switch the AI mode (local / hybrid / cloud)
-- Turn lightweight mode on or off — animations off, widgets refresh slower, smallest local model preferred (the "don't lag my PC" switch, saved in `configs/performance.json`, also at `GET/POST /api/performance`)
+- Turn lightweight mode on or off — animations off and the dashboard status refresh slows from every 3s to every 10s (the "don't lag my PC" switch, saved in `configs/performance.json`, also at `GET/POST /api/performance`; the profile's `modelSize` field is a saved preference only — local model choice is still by RAM / `OLLAMA_MODEL` for now)
 - Mute — honest stub: there is no audio backend yet, so the button says so instead of pretending
 - Re-scan for installed games
 - Reset the layout to default

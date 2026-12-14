@@ -27,7 +27,13 @@ API Keys widget, or install Ollama for fully local answers.
 - Encrypted API-key vault + free-provider rotation, honest mock label
 - Real WiFi (nmcli Linux / netsh Windows), real local Music player
 - Bootable USB/ISO, QEMU-verified BIOS + UEFI (see BOOT.md)
-- 256 automated tests
+- First-boot banner on the USB image console (dashboard URL + LAN
+  IP, AI status, free-key steps); no graphical desktop by design —
+  a kiosk browser would be the heaviest thing on a weak PC
+- Hardening: capped provider responses, authenticated sensitive
+  reads, salted music ids, multi-process-safe vault writes
+- Faster dashboard (gzip + caching), accessibility pass
+- 284 automated tests
 
 ## Honest limits
 - Real hardware USB boot untested by us — your PC is the real test;

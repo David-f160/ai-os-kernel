@@ -25,6 +25,7 @@
  */
 
 import { PROVIDERS } from '../security/key-manager.js';
+import { discardBodyCapped, readJsonCapped } from '../core/http-body.js';
 
 const DEFAULT_TIMEOUT_MS = 60000;
 
@@ -131,9 +132,11 @@ export function createCloudModel(keyEntry, options = {}) {
         throw err;
       }
       if (!res.ok) {
-        // Consume + discard the body: upstream error text can echo
-        // request data, so it never goes into logs or API responses.
-        await res.text().catch(() => '');
+        // Discard the body with a size cap: upstream error text can
+        // echo request data, so it never goes into logs or API
+        // responses, and an oversized error page is cancelled
+        // instead of buffered.
+        await discardBodyCapped(res);
         const rateLimited = res.status === 429;
         const err = new Error(
           rateLimited
@@ -156,8 +159,13 @@ export function createCloudModel(keyEntry, options = {}) {
       }
       let data;
       try {
-        data = await res.json();
-      } catch {
+        // Streamed with a 2 MiB cap: a provider (or custom endpoint)
+        // streaming an unbounded body gets cancelled, not buffered.
+        // The too-large error carries kind 'response-too-large' and
+        // no upstream text.
+        data = await readJsonCapped(res);
+      } catch (error) {
+        if (error.kind === 'response-too-large') throw error;
         throw new Error('Cloud provider returned a non-JSON response');
       }
       const content = data?.choices?.[0]?.message?.content;

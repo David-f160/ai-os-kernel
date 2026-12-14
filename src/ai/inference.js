@@ -14,6 +14,7 @@
  */
 
 import { hardwareInfo, getOllamaModel } from '../hardware/detector.js';
+import { discardBodyCapped, readBodyCapped, readJsonCapped } from '../core/http-body.js';
 
 const DEFAULT_OLLAMA_HOST = 'http://localhost:11434';
 const DEFAULT_TIMEOUT_MS = 120000;
@@ -110,8 +111,13 @@ export class LocalAIEngine {
       const res = await fetch(`${this.ollamaHost}/api/tags`, {
         signal: AbortSignal.timeout(5000)
       });
-      if (!res.ok) throw new Error(`Ollama returned HTTP ${res.status}`);
-      tags = await res.json();
+      if (!res.ok) {
+        await discardBodyCapped(res);
+        throw new Error(`Ollama returned HTTP ${res.status}`);
+      }
+      // Capped read: OLLAMA_HOST can point at another machine, and
+      // even a local server must not buffer unbounded bodies here.
+      tags = await readJsonCapped(res);
     } catch (error) {
       // Distinguish "server is down" from other failures for the log line.
       this.ollamaReachable = false;
@@ -142,9 +148,12 @@ export class LocalAIEngine {
       signal: AbortSignal.timeout(PULL_TIMEOUT_MS)
     });
     if (!pullRes.ok) {
-      const body = await pullRes.text().catch(() => '');
+      // Capped read of the local error body (only a short slice is
+      // ever shown); an oversized body is cancelled, not buffered.
+      const body = await readBodyCapped(pullRes, 64 * 1024).catch(() => '');
       throw new Error(`Ollama pull failed: HTTP ${pullRes.status}${body ? ` — ${body.slice(0, 200)}` : ''}`);
     }
+    await discardBodyCapped(pullRes);
     console.log(`   ✅ Downloaded ${modelTag}`);
     return true;
   }
@@ -186,11 +195,16 @@ export class LocalAIEngine {
           signal: AbortSignal.timeout(timeoutMs)
         });
         if (!res.ok) {
-          await res.text().catch(() => '');
+          await discardBodyCapped(res);
           throw new Error(`Ollama chat failed: HTTP ${res.status}`);
         }
         let data;
-        try { data = await res.json(); } catch { throw new Error('Ollama returned a non-JSON response'); }
+        try {
+          data = await readJsonCapped(res);
+        } catch (error) {
+          if (error.kind === 'response-too-large') throw error;
+          throw new Error('Ollama returned a non-JSON response');
+        }
         const text = data?.message?.content;
         if (typeof text !== 'string' || !text) {
           throw new Error('Ollama returned an empty response');

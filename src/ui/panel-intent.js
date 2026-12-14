@@ -16,7 +16,9 @@
  * and normal chat, so a wrong match steals the message):
  * - Info questions ("how do I make a panel with buttons for dark
  *   mode?"), negations before the trigger ("don't make a panel…"),
- *   and quoted phrases are chat, not panel requests. Request
+ *   quoted phrases, and reported speech ("she said make a panel
+ *   with buttons for dark mode", "he wants me to add buttons…")
+ *   are chat, not panel requests — see reported-speech.js. Request
  *   questions ("can you make me a panel…?") still work.
  * - A trigger with no recognised buttons and nothing skipped is not
  *   a panel request at all ("make a card for my mom", "add buttons
@@ -42,6 +44,7 @@
  */
 
 import { PANEL_ID_RE } from './panels.js';
+import { isReportedSpeech } from './reported-speech.js';
 
 const TRIGGER = new RegExp(
   String.raw`\b(?:` +
@@ -375,6 +378,10 @@ export function parsePanelRequest(message) {
   if (typeof message !== 'string' || !message.trim()) return null;
   const text = normalise(message);
   if (!text) return null;
+
+  // Reported speech ("she said make a panel…") is being talked
+  // about, not issued — never build a panel from it.
+  if (isReportedSpeech(text)) return null;
 
   const isRequestQuestion = REQUEST_QUESTION.test(text);
   if (!isRequestQuestion && INFO_START.test(text)) return null;

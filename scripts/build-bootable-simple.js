@@ -520,6 +520,40 @@ EnableNetworkConfiguration=true
 iface lo inet loopback
 `);
 
+  // First-boot welcome banner. There is no graphical desktop on the
+  // image (BOOT.md documents the kiosk-browser tradeoff), so tty1
+  // must tell the user the dashboard URL with the real LAN IP, the
+  // AI backend state, how to add a free key, the trusted-network
+  // warning, and how to shut down — otherwise first boot is a bare
+  // root prompt and the user has to guess the IP. The banner script
+  // ships in src/boot/ (already copied to /opt/ai-os-kernel) and is
+  // installed as /usr/local/bin/ai-os-welcome so it can be re-run
+  // any time; ai-os-console is the tty1 login program: banner
+  // first (bounded wait for network/service), then the root shell.
+  // If the banner is missing the build must fail here, not boot to
+  // a broken console — getty would respawn-loop on a missing -l.
+  const welcomeSrc = join(PROJECT_ROOT, 'src', 'boot', 'ai-os-welcome.sh');
+  if (!existsSync(welcomeSrc)) {
+    throw new Error(`Welcome banner missing: ${welcomeSrc} (tty1 would have no first-boot UX)`);
+  }
+  await ensureDir(join(rootfs, 'usr', 'local', 'bin'));
+  copyFileSync(welcomeSrc, join(rootfs, 'usr', 'local', 'bin', 'ai-os-welcome'));
+  chmodSync(join(rootfs, 'usr', 'local', 'bin', 'ai-os-welcome'), 0o755);
+  writeFileSync(join(rootfs, 'usr', 'local', 'bin', 'ai-os-console'), `#!/bin/sh
+# tty1 login program: first-boot banner, then the root shell.
+# Banner failure must never block the shell.
+/usr/local/bin/ai-os-welcome --wait || true
+exec /bin/sh -l
+`);
+  chmodSync(join(rootfs, 'usr', 'local', 'bin', 'ai-os-console'), 0o755);
+  // Static fallback for ssh / other ttys (no live IP in motd — it
+  // points at the banner command instead of printing a stale URL).
+  writeFileSync(join(rootfs, 'etc', 'motd'), `AI OS - dashboard is a web page on this PC, port 3000.
+Run ai-os-welcome for the dashboard address, AI backend status,
+how to add a free API key, and shutdown. Trusted networks only:
+run passwd on first boot.
+`);
+
   // inittab: keep Alpine's OpenRC startup lines AND the tty1
   // auto-login. The old code overwrote /etc/inittab with ONLY the
   // auto-login line, which deleted the `::sysinit:/sbin/openrc`
@@ -528,14 +562,15 @@ iface lo inet loopback
   // machine booted to a bare root shell with port 3000 silent.
   // The auto-login is still a deliberate convenience (documented
   // in BOOT.md); change the root password with `passwd` on first
-  // boot, or remove the -n -l /bin/sh flags to get a login prompt.
+  // boot, or remove the -n -l flags to get a login prompt.
   writeFileSync(join(rootfs, 'etc', 'inittab'), `# /etc/inittab — AI OS Kernel image
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default
 
-# Auto-login as root on tty1 (no password prompt)
-tty1::respawn:/sbin/getty -n -l /bin/sh 38400 tty1
+# Auto-login as root on tty1 (no password prompt): welcome banner
+# with the dashboard URL first, then the shell (ai-os-console).
+tty1::respawn:/sbin/getty -n -l /usr/local/bin/ai-os-console 38400 tty1
 tty2::respawn:/sbin/getty 38400 tty2
 tty3::respawn:/sbin/getty 38400 tty3
 tty4::respawn:/sbin/getty 38400 tty4

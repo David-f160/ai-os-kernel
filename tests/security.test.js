@@ -73,11 +73,19 @@ describe('Security Tests', () => {
     });
 
     test('KeyManager defaults to the configs/ directory', () => {
-      const km = new KeyManager();
-      const normalizedKeysPath = km.keysPath.replace(/\\/g, '/');
-      const normalizedMasterPath = km.masterKeyPath.replace(/\\/g, '/');
-      assert.ok(normalizedKeysPath.endsWith('configs/keys.enc'), `keysPath should end with configs/keys.enc, got ${km.keysPath}`);
-      assert.ok(normalizedMasterPath.endsWith('configs/.master.key'), `masterKeyPath should end with configs/.master.key, got ${km.masterKeyPath}`);
+      // configsDir(): repo configs/ normally, AI_OS_CONFIG_DIR when set
+      // (tests/setup.js sets it, so the vault stays out of the repo).
+      const prev = process.env.AI_OS_CONFIG_DIR;
+      delete process.env.AI_OS_CONFIG_DIR;
+      try {
+        const km = new KeyManager();
+        const normalizedKeysPath = km.keysPath.replace(/\\/g, '/');
+        const normalizedMasterPath = km.masterKeyPath.replace(/\\/g, '/');
+        assert.ok(normalizedKeysPath.endsWith('configs/keys.enc'), `keysPath should end with configs/keys.enc, got ${km.keysPath}`);
+        assert.ok(normalizedMasterPath.endsWith('configs/.master.key'), `masterKeyPath should end with configs/.master.key, got ${km.masterKeyPath}`);
+      } finally {
+        if (prev !== undefined) process.env.AI_OS_CONFIG_DIR = prev;
+      }
     });
   });
 

@@ -479,7 +479,12 @@ export class HybridAIEngine {
             // first on every message, then fail over to the next key.
             this.markKeyCoolingDown(keyId, 10 * 60 * 1000);
             console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) rejected the API key (HTTP ${error.status}) — trying next key/entry`);
-          } else if (error.kind === 'provider-down' || error.status === 502 || error.status === 503) {
+          } else if (error.kind === 'provider-down' ||
+              ((error.status === 502 || error.status === 503) && error.kind !== 'response-too-large')) {
+            // An oversized response (kind 'response-too-large', also
+            // status 502) is NOT provider-down: another provider in
+            // the rotation may answer normally, so it falls through
+            // to the generic fail-over below instead of breaking.
             this.markRateLimited(candidate.provider, candidate.model, error.retryAfterMs);
             console.log(`[HybridAI] ${candidate.provider} (${candidate.model}) unavailable (${error.message}) — trying next rotation entry`);
             break; // other keys will hit the same down provider/model

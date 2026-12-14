@@ -64,7 +64,7 @@ export const PANEL_ACTIONS = {
     params: ['mode']
   },
   'toggle-lightweight': {
-    description: 'Turn lightweight mode on or off (animations off, slower widget refresh, smallest local model)',
+    description: 'Turn lightweight mode on or off (animations off, slower status refresh)',
     params: ['enabled']
   },
   'set-volume': {
@@ -250,7 +250,7 @@ export function runPanelAction(action, context = {}) {
           : performance.toggleLightweight();
         return {
           success: true,
-          message: next.lightweight ? 'Lightweight mode on — animations off, widgets refresh slower, smallest local model.' : 'Lightweight mode off.',
+          message: next.lightweight ? 'Lightweight mode on — animations off, status refreshes slower.' : 'Lightweight mode off.',
           lightweight: next.lightweight
         };
       }

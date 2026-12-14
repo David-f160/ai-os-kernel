@@ -154,6 +154,44 @@ test('restyle: short direct commands still work', () => {
   assert.equal(parseRestyle('no games on my screen')?.action.type, 'hide-widget');
 });
 
+test('restyle: reported speech is chat, not a command', () => {
+  for (const message of [
+    'my friend told me to make it dark',
+    'she said make it dark',
+    'he wants me to reset the layout',
+    'my mom asked me to hide the games',
+    'someone suggested I make it minimal',
+    'they told me to put my games on the front screen',
+    'I was told to switch to light mode',
+    'john told me to make it dark',
+    'my teacher said you should make it light',
+    'according to my friend, make it dark',
+    'he keeps telling me to clean up the dashboard'
+  ]) {
+    assert.equal(parseRestyle(message), null, `'${message}' should not restyle`);
+  }
+});
+
+test('restyle: direct requests near reported-speech shapes still work', () => {
+  const cases = [
+    ['make it dark', 'apply-theme', 'minimal-dark'],
+    ['can you make it dark?', 'apply-theme', 'minimal-dark'],
+    ['I want dark mode', 'apply-theme', 'minimal-dark'],
+    // First person issuing the order is direct, not reported.
+    ['I told you to make it dark', 'apply-theme', 'minimal-dark'],
+    // A friend merely mentioned, with a direct command after.
+    ['my friend loves dark mode, make it dark', 'apply-theme', 'minimal-dark'],
+    ['make it dark and tell me a joke', 'apply-theme', 'minimal-dark'],
+    ['reset the layout', 'reset', undefined]
+  ];
+  for (const [message, type, themeId] of cases) {
+    const parsed = parseRestyle(message);
+    assert.ok(parsed, `'${message}' should parse as a restyle`);
+    assert.equal(parsed.action.type, type, `'${message}'`);
+    if (themeId) assert.equal(parsed.action.themeId, themeId, `'${message}'`);
+  }
+});
+
 // --- Panels: chat that used to build (or intercept for) a panel ---
 
 test('panel: trigger words in ordinary chat fall through', () => {
@@ -240,4 +278,25 @@ test('panel: unsupported button asks are still skipped, not invented', () => {
   const download = parsePanelRequest('make a panel with buttons to download files and for dark mode');
   assert.deepEqual(download.buttons.map((b) => b.id), ['dark-mode']);
   assert.ok(download.skipped.includes('downloading files'), download.skipped.join(', '));
+});
+
+test('panel: reported speech builds no panel; direct requests still do', () => {
+  for (const message of [
+    'she said make a panel with buttons for dark mode',
+    'he wants me to make a panel with buttons for dark mode',
+    'my friend told me to add buttons for dark mode',
+    'my mom asked me to make a panel with buttons for mute',
+    'someone suggested I add a button for dark mode'
+  ]) {
+    assert.equal(parsePanelRequest(message), null, `'${message}' should not be a panel request`);
+  }
+  for (const message of [
+    'make me a panel with buttons for dark mode',
+    'can you make me a panel with buttons for dark mode?',
+    'I want a panel with buttons for dark mode'
+  ]) {
+    const parsed = parsePanelRequest(message);
+    assert.ok(parsed, `'${message}' should parse as a panel request`);
+    assert.deepEqual(parsed.buttons.map((b) => b.id), ['dark-mode'], `'${message}'`);
+  }
 });

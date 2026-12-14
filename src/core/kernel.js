@@ -128,10 +128,34 @@ async function initialize() {
     console.log('\n🌐 Starting API server...');
     initAPI(app, systemState);
 
-    // Start server
+    // Start server. The ready banner is the first-run UX on a normal
+    // install: where the dashboard is, whether the AI is real or the
+    // labelled demo, and how to stop — not just "server running".
     app.listen(PORT, HOST, () => {
-      console.log(`\n✅ AI OS Kernel running on http://${HOST}:${PORT}`);
-      console.log('🚀 Ready to accept API key connections');
+      const info = systemState.ai.getInfo();
+      console.log('\n==============================================================');
+      console.log('✅ AI OS is ready.');
+      if (HOST === '0.0.0.0') {
+        console.log(`   Dashboard: http://<this-PC's-LAN-IP>:${PORT}/  (from your phone/laptop)`);
+        console.log(`              http://127.0.0.1:${PORT}/  (on this PC)`);
+        console.log('   ⚠️  Reachable from your whole network — trusted networks only,');
+        console.log('      and add your API key promptly (see BOOT.md).');
+      } else {
+        console.log(`   Dashboard: http://${HOST}:${PORT}/  — open it in your browser`);
+      }
+      if (info.cloudConfigured) {
+        console.log(`   AI: cloud key saved (${info.cloudProvider}) — rotation, then local fallback.`);
+      } else if (info.backend === 'ollama') {
+        console.log('   AI: local (Ollama) — real answers, on this PC.');
+      } else if (info.backend === 'cloud') {
+        console.log('   AI: cloud — real answers via your saved key.');
+      } else {
+        console.log('   AI: Demo AI (mock) — no real model yet, replies say so.');
+        console.log('       For real answers add a free key in the dashboard API Keys');
+        console.log('       widget (OpenRouter/Groq, no card), or start Ollama.');
+      }
+      console.log('   Stop: Ctrl+C');
+      console.log('==============================================================');
     });
 
   } catch (error) {

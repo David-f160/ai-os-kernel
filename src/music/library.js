@@ -18,13 +18,20 @@
  * - Caps (tracks / depth / entries visited) keep a giant or looping
  *   folder from hanging the dashboard on a weak PC; hitting a cap is
  *   reported as `truncated: true`, not hidden.
+ * - Track ids are salted with a per-install secret
+ *   (configs/.music-id-salt, owner-only): the stream endpoint cannot
+ *   take an auth header from an <audio> element, so the id itself
+ *   is the capability — unguessable without the salt, and only
+ *   revealed by the authenticated track-list endpoint. (An unsalted
+ *   hash of "song.mp3" would be computable by anyone.)
  */
 
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readdir, realpath, stat } from 'node:fs/promises';
-import { basename, extname, join, relative, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, sep } from 'node:path';
 import { homedir as osHomedir } from 'node:os';
+import { configsDir } from '../core/config-paths.js';
 
 export const MUSIC_FORMATS = {
   '.mp3': 'audio/mpeg',
@@ -49,8 +56,39 @@ export function musicDirFromEnv(env = process.env) {
   };
 }
 
-function trackId(relativePath) {
-  return createHash('sha256').update(relativePath).digest('hex').slice(0, 16);
+function trackId(relativePath, idSalt = '') {
+  return createHash('sha256').update(idSalt).update('\0').update(relativePath)
+    .digest('hex').slice(0, 16);
+}
+
+/**
+ * Load the per-install track-id salt, creating it on first use.
+ * Creation uses the exclusive 'wx' flag so two processes racing on
+ * first run keep the winner's salt instead of clobbering it. If the
+ * salt file cannot be written (read-only configs), fall back to a
+ * per-process random salt: ids still work for this run's list +
+ * stream, they just change on restart.
+ */
+export function loadOrCreateIdSalt(saltPath) {
+  const readValid = () => {
+    try {
+      const value = readFileSync(saltPath, 'utf8').trim();
+      return /^[a-f0-9]{32,128}$/.test(value) ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  const existing = readValid();
+  if (existing) return existing;
+  const generated = randomBytes(32).toString('hex');
+  try {
+    mkdirSync(dirname(saltPath), { recursive: true, mode: 0o700 });
+    writeFileSync(saltPath, generated + '\n', { mode: 0o600, flag: 'wx' });
+    return generated;
+  } catch (error) {
+    if (error.code === 'EEXIST') return readValid() || generated;
+    return generated; // unwritable: per-process salt, still unguessable
+  }
 }
 
 function isInside(root, candidate) {
@@ -63,7 +101,7 @@ function isInside(root, candidate) {
  * where tracks are API-safe (no absolute paths) and each also
  * carries a server-only `path` the API layer must strip.
  */
-export async function scanMusicLibrary({ dir, source = 'default' } = {}) {
+export async function scanMusicLibrary({ dir, source = 'default', idSalt = '' } = {}) {
   const folderName = basename(dir) || 'Music';
   let root;
   try {
@@ -127,9 +165,9 @@ export async function scanMusicLibrary({ dir, source = 'default' } = {}) {
       }
       if (!info.isFile()) continue;
       const rel = relative(root, real);
-      let id = trackId(rel);
+      let id = trackId(rel, idSalt);
       let n = 2;
-      while (usedIds.has(id)) id = `${trackId(rel)}-${n++}`;
+      while (usedIds.has(id)) id = `${trackId(rel, idSalt)}-${n++}`;
       usedIds.add(id);
       const folder = relative(root, current);
       tracks.push({
@@ -164,14 +202,20 @@ export function createMusicLibrary(options = {}) {
   let cache = null;
   let cacheAt = 0;
   let inflight = null;
+  // Loaded lazily on first scan so merely constructing the library
+  // writes nothing. options.idSalt / idSaltPath exist for tests.
+  let idSalt = options.idSalt ?? null;
 
   async function scan(force = false) {
     if (!force && cache && Date.now() - cacheAt < CACHE_TTL_MS) return cache;
     if (inflight) return inflight;
+    if (idSalt === null) {
+      idSalt = loadOrCreateIdSalt(options.idSaltPath || join(configsDir(), '.music-id-salt'));
+    }
     const { dir, source } = options.dir
       ? { dir: options.dir, source: options.source || 'default' }
       : musicDirFromEnv(options.env || process.env);
-    inflight = scanMusicLibrary({ dir, source })
+    inflight = scanMusicLibrary({ dir, source, idSalt })
       .then((result) => {
         cache = { ...result, rootDir: dir };
         cacheAt = Date.now();

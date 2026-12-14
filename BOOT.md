@@ -6,12 +6,16 @@ app auto-starting as a service at boot. This page is the honest
 version of what that means, what was verified, and what is not done.
 
 **What you get when it boots:** a text console on the PC itself (tty1
-auto-logs in as root — see the warning below) and the AI OS dashboard
-served over the network on port 3000. There is **no graphical desktop
-on the booted image yet** — the dashboard is a web page you open from
-another device (phone/laptop) on the same network, or check with
-`curl` on the console. Real hardware has **not** been tested by us —
-only in QEMU (below). Only you can test it on your actual PC.
+auto-logs in as root — see the warning below) that first prints a
+**welcome banner**: the dashboard address with this PC's actual LAN
+IP (e.g. `http://192.168.1.42:3000/`), whether the AI backend is
+Demo (mock), local, or cloud, how to add a free API key, the
+trusted-network warning, and how to shut down (`poweroff`). Run
+`ai-os-welcome` any time to see it again. There is **no graphical
+desktop on the booted image yet** — the dashboard is a web page you
+open from another device (phone/laptop) on the same network. Real
+hardware has **not** been tested by us — only in QEMU (below). Only
+you can test it on your actual PC.
 
 ## Boot image secrets (read this first)
 
@@ -33,7 +37,11 @@ booting, through the dashboard's API Keys panel.
   `-n -l /bin/sh` flags from the tty1 line in `/etc/inittab` to get a
   normal login prompt before using it on a network you don't trust.
   Note `sshd` is also enabled; the random root password is what
-  protects it until you change it.
+  protects it until you change it. (The tty1 line now runs
+  `/usr/local/bin/ai-os-console`, which prints the welcome banner
+  and then starts the shell; removing the `-n -l ...` flags still
+  gives a normal login prompt, and `ai-os-welcome` still works
+  after you log in.)
 - To rotate the app secrets on a booted system: edit
   `/etc/ai-os/secrets.env` as root, restart the `ai-os-kernel`
   service, and re-add any API keys (keys encrypted under the old
@@ -135,14 +143,19 @@ booted from and non-removable disks).
    from the stick, and removing the stick and rebooting returns you
    to Windows exactly as before.
 4. Expect: Limine menu (5-second countdown) → Linux boot text →
-   OpenRC service lines → a root shell prompt on tty1 (auto-login,
-   no password). Give it a minute or two on first boot.
+   OpenRC service lines → the AI OS welcome banner on tty1 (with
+   the dashboard address) → a root shell prompt (auto-login, no
+   password). Give it a minute or two on first boot; the banner
+   waits briefly for the network/service so the address it prints
+   is the real one.
 
 ### 4. Reach the dashboard
 
 The dashboard is at **`http://<the-PC's-IP>:3000/`** from another
-device on the same network (phone or laptop browser). Find the IP on
-the booted console:
+device on the same network (phone or laptop browser). The welcome
+banner on the booted console prints that address for you; run
+`ai-os-welcome` to see it again (it also re-checks the AI backend
+state). Manual checks still work:
 
 ```sh
 ip addr        # look for inet 192.168.x.x on eth0 / wlan0
@@ -169,8 +182,20 @@ so changes are **lost on reboot** — the ISO is for trying it in a VM.
 - **Real hardware untested by us.** QEMU BIOS + UEFI boot is verified;
   your PC's firmware, WiFi card, and GPU are not. Secure Boot must be
   off.
-- **No desktop/GUI on the booted image.** Console + web dashboard
-  only. The dashboard needs another device's browser (or `curl`).
+- **No desktop/GUI on the booted image.** Console (with the welcome
+  banner) + web dashboard only. The dashboard needs another
+  device's browser (or `curl`). A kiosk browser on the booted PC
+  was assessed and deliberately not added yet: even a lightweight
+  stack (Xorg/Wayland + a browser such as Chromium/Firefox, or a
+  WebKit shell) adds hundreds of MB to the image, needs GPU/display
+  drivers that vary per PC, and a modern browser engine is one of
+  the heaviest things you can run on a weak PC — the opposite of
+  this OS's "must not lag weak PCs" rule — while the dashboard
+  itself is a ~76 KB page (served gzipped, ~17 KB) that a phone
+  already in your pocket renders for free. It also could not be
+  verified on real display hardware from our build VM, so shipping
+  it would mean shipping an untested boot path. Revisit when it can
+  be tested on real hardware and kept optional/lightweight.
 - **AI answers are mock** until you add a cloud API key or run Ollama
   somewhere reachable. No keys are included in the image.
 - **tty1 root auto-login + sshd enabled** (see secrets section).
@@ -204,7 +229,11 @@ build, and the copies are how unbootable images happened.
    `/opt/ai-os-kernel`, installs production deps, generates the
    per-image secrets and random root password, writes the OpenRC
    service (no `need net` — the app binds all interfaces and works
-   offline with the mock backend) and runlevel links.
+   offline with the mock backend) and runlevel links, and installs
+   the first-boot welcome banner (`src/boot/ai-os-welcome.sh` →
+   `/usr/local/bin/ai-os-welcome`, run on tty1 via `ai-os-console`
+   before the auto-login shell, plus a static `/etc/motd` pointer
+   for ssh/other ttys).
 4. Builds the initramfs (with the overlay module the ISO needs).
 5. ISO: full rootfs on the ISO (label `AI_OS_KERNEL`), booted with
    `overlaytmpfs=yes` for a writable temporary overlay; Limine BIOS +

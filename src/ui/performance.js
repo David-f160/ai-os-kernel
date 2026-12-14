@@ -2,10 +2,13 @@
  * Performance profile — the "don't lag my PC" settings, as plain data.
  *
  * A profile is a small JSON object saved to configs/performance.json:
- * lightweight mode on/off, animations on/off, how often widgets refresh,
- * and which size of local model to prefer. Lightweight mode is one
- * switch that turns the fancy stuff down: animations off, widgets
- * refresh less often, smallest local model preferred.
+ * lightweight mode on/off, animations on/off, how often the dashboard
+ * status refreshes, and which size of local model to prefer.
+ * Lightweight mode is one switch that turns the fancy stuff down:
+ * animations off, status refresh less often. Honest limit: modelSize
+ * is a saved preference only for now — local model choice is still by
+ * RAM / OLLAMA_MODEL, so nothing claims a smaller model is running
+ * when it is not.
  *
  * Nothing here touches the network or the AI engine's routing — it is
  * just a settings record other parts of the OS can read.
@@ -107,8 +110,9 @@ export class PerformanceManager {
   }
 
   /**
-   * Lightweight mode: one switch. On = animations off, widgets refresh
-   * every 10s, smallest local model preferred. Off = back to defaults.
+   * Lightweight mode: one switch. On = animations off, dashboard
+   * status refresh every 10s (vs 3s), modelSize preference 'small'
+   * (saved only, see header). Off = back to defaults.
    */
   setLightweight(enabled) {
     const on = Boolean(enabled);

@@ -82,7 +82,7 @@
 
         .btn {
             background: var(--theme-accent, #3b82f6); border: none; padding: 12px 24px;
-            border-radius: 8px; color: white; cursor: pointer; font-size: 1rem;
+            border-radius: 8px; color: var(--theme-on-accent, #000); cursor: pointer; font-size: 1rem;
         }
         .btn:hover { opacity: 0.9; }
 
@@ -138,8 +138,8 @@
         .keys-form .keys-wide { grid-column: 1 / -1; }
         .keys-form .btn { grid-column: 1 / -1; padding: 12px; }
         .keys-status { margin-top: 10px; font-size: 0.92rem; line-height: 1.45; min-height: 1.2em; }
-        .keys-status.error { color: #f87171; }
-        .keys-status.ok { color: #34d399; }
+        .keys-status.error { color: var(--theme-error, #f87171); }
+        .keys-status.ok { color: var(--theme-ok, #34d399); }
         .keys-section { margin-top: 16px; }
         .keys-section h3 { font-size: 0.95rem; margin-bottom: 8px; }
         .keys-rotation, .keys-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
@@ -167,8 +167,8 @@
         .wifi-status { line-height: 1.5; }
         .wifi-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
         .wifi-message, .music-message { margin-top: 10px; font-size: 0.92rem; line-height: 1.45; min-height: 1.2em; overflow-wrap: anywhere; }
-        .wifi-message.error, .music-message.error { color: #f87171; }
-        .wifi-message.ok, .music-message.ok { color: #34d399; }
+        .wifi-message.error, .music-message.error { color: var(--theme-error, #f87171); }
+        .wifi-message.ok, .music-message.ok { color: var(--theme-ok, #34d399); }
         .wifi-list, .music-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 320px; overflow-y: auto; }
         .wifi-net, .music-track {
             display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%;
@@ -209,23 +209,33 @@
             .message, .game-name, .widget h2 { overflow-wrap: anywhere; }
         body.lightweight *, body.lightweight *::before, body.lightweight *::after { animation: none !important; transition: none !important; }
         @media (max-width: 700px) { .grid.rows .widget { grid-column: 1 / -1 !important; } }
-        button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--theme-accent, #3b82f6); outline-offset: 2px; }
+        button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--theme-accent, #3b82f6); outline-offset: 2px; }
+        /* Links must not rely on colour alone (accent on surface can
+           be under 4.5:1 for small text in some themes). */
+        .keys-help a { text-decoration: underline; text-underline-offset: 2px; }
+        .skip-link { position: absolute; left: -9999px; top: 0; padding: 10px 16px; background: var(--theme-surface, #1e293b); color: var(--theme-text, #fff); z-index: 10; }
+        .skip-link:focus-visible { left: 8px; top: 8px; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+            .game-tile:hover { transform: none; }
+        }
     </style>
 </head>
 <body>
     <div class="dashboard">
-        <div class="header">
+        <a class="skip-link" href="#widgetGrid">Skip to widgets</a>
+        <header class="header">
             <div>
                 <div class="project-kicker">AI OS Workspace</div>
                 <h1>AI OS Dashboard</h1>
                 <p class="muted">Your computer, your way — move things around, pick a theme, or just ask the AI.</p>
             </div>
             <div class="header-controls">
-                <div class="status-indicator"><div class="status-dot offline" id="aiStatusDot"></div><span id="aiStatusLabel">Checking AI…</span></div>
+                <div class="status-indicator" role="status" aria-live="polite"><div class="status-dot offline" id="aiStatusDot" aria-hidden="true"></div><span id="aiStatusLabel">Checking AI…</span></div>
                 <select id="themeSelect" title="Theme" aria-label="Theme"></select>
                 <button class="btn" id="resetBtn" title="Reset to the default look and layout">Reset look</button>
             </div>
-        </div>
+        </header>
 
         <div class="toolbar">
             <label class="muted" for="addWidgetSelect">Add a widget:</label>
@@ -234,7 +244,7 @@
             <span class="muted">Tip: try asking the chat “make it dark” or “put my games on the front screen” — or “make me a panel with buttons for dark mode and games first”.</span>
         </div>
 
-        <div class="grid" id="widgetGrid"><div class="loading-state">Loading workspace...</div></div>
+        <main class="grid" id="widgetGrid" tabindex="-1"><div class="loading-state">Loading workspace...</div></main>
     </div>
 
     <script>
@@ -242,6 +252,11 @@
         // and requests pass through bootstrap. Once you set a key,
         // store it via localStorage.setItem('ai_os_api_key', '...').
         const API_KEY = localStorage.getItem('ai_os_api_key') || '';
+        // Unlock key typed into the API Keys widget: kept only in
+        // this in-memory variable until reload, never stored in the
+        // browser, never put in a URL. (Declared here because api()
+        // below sends it; see the API Keys widget section.)
+        let keysAuthKey = '';
         // Relative base so the dashboard works on whatever host/port
         // served it (AI_OS_PORT), not only localhost:3000.
         const BASE_URL = '/api';
@@ -255,7 +270,14 @@
         const headers = { 'Content-Type': 'application/json' };
 
         function api(path, options = {}) {
-            return fetch(`${BASE_URL}${path}`, options).then(async (r) => {
+            // Sensitive reads (hardware, WiFi, music, games, panels)
+            // require auth once a key exists, so send the stored or
+            // unlocked key as a header on every API call to this PC.
+            // Before unlock no header is sent and those widgets show
+            // as unavailable; the dashboard shell still renders.
+            const auth = keysAuthKey || API_KEY;
+            const hdrs = { ...(options.headers || {}), ...(auth ? { 'x-api-key': auth } : {}) };
+            return fetch(`${BASE_URL}${path}`, { ...options, headers: hdrs }).then(async (r) => {
                 const data = await r.json().catch(() => ({}));
                 if (!r.ok) throw new Error(data.error || `Request failed: ${r.status}`);
                 return data;
@@ -343,10 +365,10 @@
             div.innerHTML = `
                 <div class="widget-head"><h2>${escapeHtml(title)}</h2>
                     <div class="widget-controls">
-                        <button data-act="up" title="Move up" aria-label="Move up">↑</button>
-                        <button data-act="down" title="Move down" aria-label="Move down">↓</button>
-                        <button data-act="size" title="Change size" aria-label="Change size">⤢</button>
-                        <button data-act="remove" title="Remove widget" aria-label="Remove widget">✕</button>
+                        <button data-act="up" title="Move ${escapeHtml(title)} up" aria-label="Move ${escapeHtml(title)} up">↑</button>
+                        <button data-act="down" title="Move ${escapeHtml(title)} down" aria-label="Move ${escapeHtml(title)} down">↓</button>
+                        <button data-act="size" title="Change ${escapeHtml(title)} size" aria-label="Change ${escapeHtml(title)} size">⤢</button>
+                        <button data-act="remove" title="Remove ${escapeHtml(title)} widget" aria-label="Remove ${escapeHtml(title)} widget">✕</button>
                     </div>
                 </div>
                 <div class="widget-body">${innerHtml}</div>`;
@@ -475,7 +497,7 @@
                             ? `<p class="games-empty">Couldn't scan for games right now — refresh to retry.</p>`
                             : `<p class="games-empty">No games found — install a game (for example via Steam) and it will show up here as a tile.</p>`)
                         : `<div class="games-row">${games.map((g) => `
-                            <button class="game-tile" data-game="${escapeHtml(g.id)}">
+                            <button class="game-tile" data-game="${escapeHtml(g.id)}" aria-label="Launch ${escapeHtml(g.name)} (${escapeHtml(g.source)})">
                                 <span class="game-name">${escapeHtml(g.name)}</span>
                                 <span class="game-source">${escapeHtml(g.source)}</span>
                             </button>`).join('')}</div>`;
@@ -492,11 +514,11 @@
                     return widgetCard(id, 'Clock', `<div class="clock-big" id="clockTime">--:--</div><div class="muted" id="clockDate"></div>`);
                 case 'chat':
                     return widgetCard(id, 'AI Chat', `
-                        <div class="message-container" id="messageContainer">
-                            <div class="message ai">Hello! Tell me how you want your computer to look — try “make it dark” or “put my games on the front screen”.</div>
+                        <div class="message-container" id="messageContainer" role="log" aria-live="polite" aria-label="Chat messages">
+                            <div class="message ai">Hello! Tell me how you want your computer to look — try “make it dark” or “put my games on the front screen”. If the header says “Demo AI (mock)”, no real model is connected yet: add a free key in the API Keys widget (or start Ollama) for real answers.</div>
                         </div>
                         <div class="chat-input">
-                            <input type="text" id="userInput" placeholder="Try “make it dark”…">
+                            <input type="text" id="userInput" aria-label="Message the AI" placeholder="Try “make it dark”…">
                             <button class="btn" id="sendBtn">Send</button>
                         </div>`);
                 case 'stats':
@@ -532,11 +554,14 @@
                 }
                 case 'apikeys': {
                     const card = widgetCard(id, 'API Keys', `
-                        <p class="keys-help">Add a cloud AI key and the OS shuffles through your keys and
-                        free models automatically, picking the best one that works, then falls back to local
-                        Ollama. Free keys, no card: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter</a>
+                        <p class="keys-help"><strong>First key?</strong> 1) Get a free key (no card, no subscription)
+                        from <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter</a>
                         or <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq</a>.
-                        Keys are stored <strong>encrypted on this PC only</strong> and are never shown again after you save them.</p>
+                        2) Paste it below. 3) Save — it joins the rotation straight away, no restart.
+                        The OS shuffles through your keys and free models automatically, picking the best one
+                        that works, then falls back to local Ollama. Keys are stored
+                        <strong>encrypted on this PC only</strong> and are never shown again after you save them,
+                        so keep your own copy from the provider.</p>
                         <form class="keys-form" id="keysForm" autocomplete="off">
                             <label>Provider
                                 <select id="keysProvider">
@@ -561,7 +586,7 @@
                             <button class="btn" type="submit" id="keysAddBtn">Save key to encrypted vault</button>
                         </form>
                         <div class="keys-unlock" id="keysUnlock">
-                            <input type="password" id="keysUnlockKey" placeholder="Paste one of your saved keys to unlock managing keys" autocomplete="off" spellcheck="false">
+                            <input type="password" id="keysUnlockKey" aria-label="Paste one of your saved keys to unlock managing keys" placeholder="Paste one of your saved keys to unlock managing keys" autocomplete="off" spellcheck="false">
                             <button type="button" id="keysUnlockBtn">Unlock</button>
                         </div>
                         <p class="keys-status" id="keysStatus" aria-live="polite"></p>
@@ -611,10 +636,11 @@
         // They are never rendered back, never put in localStorage,
         // never in a URL, and the form field is cleared on submit.
         // After the first key exists the backend requires auth for
-        // key management; the unlock key (or the key just saved) is
-        // kept only in this in-memory variable until reload, and is
-        // only ever sent to the /api/keys endpoints on this PC.
-        let keysAuthKey = '';
+        // key management and for sensitive reads (hardware, WiFi,
+        // music, games, panels); the unlock key (or the key just
+        // saved) is kept only in the in-memory keysAuthKey variable
+        // declared at the top of this script until reload, and is
+        // only ever sent as a header to this PC's own API.
         const KEYS_PROVIDER_URLS = {
             openrouter: 'https://openrouter.ai/api/v1',
             groq: 'https://api.groq.com/openai/v1',
@@ -860,7 +886,12 @@
             try {
                 renderWiFiStatus(await api('/wifi/status'));
             } catch (e) {
-                renderWiFiStatus({ available: false, reason: 'could not reach the WiFi status endpoint' });
+                renderWiFiStatus({
+                    available: false,
+                    reason: /api key/i.test(e.message)
+                        ? 'unlock with your API key in the API Keys widget to see WiFi status'
+                        : 'could not reach the WiFi status endpoint'
+                });
             }
         }
 
@@ -1066,7 +1097,13 @@
             playMusicTrack(next);
         }
 
-        musicAudio.addEventListener('timeupdate', syncMusicUi);
+        let musicLastSecond = -1;
+        musicAudio.addEventListener('timeupdate', () => {
+            const second = Math.floor(musicAudio.currentTime);
+            if (second === musicLastSecond && !musicAudio.paused) return;
+            musicLastSecond = second;
+            syncMusicUi();
+        });
         musicAudio.addEventListener('loadedmetadata', syncMusicUi);
         musicAudio.addEventListener('play', syncMusicUi);
         musicAudio.addEventListener('pause', syncMusicUi);
@@ -1287,11 +1324,27 @@
             }
         }
 
+        let statusPollTimer = null;
+        function scheduleStatusPoll(intervalMs) {
+            // The performance profile's refresh interval drives how
+            // often the AI/hardware status re-checks (3s normal, 10s
+            // lightweight). Only those two cheap endpoints poll —
+            // games/wifi/music scans never run on a timer — and a
+            // hidden tab does no work at all.
+            const ms = Math.min(60000, Math.max(1000, Number(intervalMs) || 3000));
+            if (statusPollTimer) clearTimeout(statusPollTimer);
+            statusPollTimer = setTimeout(async () => {
+                if (!document.hidden) await loadHardwareInfo().catch(() => {});
+                scheduleStatusPoll(ms);
+            }, ms);
+        }
+
         async function refresh() {
             // Lightweight mode actually turns dashboard animations off.
             try {
                 const perf = await api('/performance');
                 document.body.classList.toggle('lightweight', Boolean(perf.performance?.lightweight));
+                scheduleStatusPoll(perf.performance?.refreshIntervalMs);
             } catch { /* profile optional */ }
             await Promise.allSettled([loadThemes(), loadGames(), loadPanels()]);
             try {
@@ -1358,7 +1411,15 @@
             });
             if (!window.__aiOsClockStarted) {
                 window.__aiOsClockStarted = true;
-                setInterval(tickClock, 1000);
+                // The clock shows HH:MM, so waking every second was
+                // pure churn on a weak PC: sleep until just after
+                // the next minute boundary instead.
+                const scheduleClock = () => {
+                    const now = new Date();
+                    const ms = 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 50;
+                    setTimeout(() => { tickClock(); scheduleClock(); }, ms);
+                };
+                scheduleClock();
             }
         }
 

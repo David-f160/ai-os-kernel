@@ -35,7 +35,39 @@ class AIOSClient {
       signal: rest.signal || AbortSignal.timeout(30000)
     };
     const response = await fetch(url, config);
-    const text = await response.text().catch(() => '');
+    // Capped read (2 MiB), streamed and counted: this client is a
+    // standalone browser/Node library, so it cannot import the
+    // server's src/core/http-body.js helper — the same discipline
+    // is inlined here. An oversized body is cancelled, not buffered.
+    const MAX_BODY_BYTES = 2 * 1024 * 1024;
+    let text = '';
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_BODY_BYTES) {
+          try { await reader.cancel(); } catch { /* already closed */ }
+          const err = new Error('AI OS API response was too large (over 2048 KB) — refusing to buffer it');
+          err.kind = 'response-too-large';
+          err.status = 502;
+          throw err;
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+    } else {
+      text = await response.text().catch(() => '');
+      if (text.length > MAX_BODY_BYTES) {
+        const err = new Error('AI OS API response was too large (over 2048 KB) — refusing to buffer it');
+        err.kind = 'response-too-large';
+        err.status = 502;
+        throw err;
+      }
+    }
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { data = {}; }
     if (!response.ok) {

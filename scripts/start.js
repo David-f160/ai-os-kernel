@@ -49,7 +49,10 @@ export function loadOrCreateSecrets(path = secretsPath, env = process.env) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { values, created } = loadOrCreateSecrets();
   if (created) {
-    console.log('First run: generated local secrets in configs/secrets.env (private, gitignored).');
+    // Print the real path: with AI_OS_CONFIG_DIR set it is not
+    // configs/secrets.env, and telling the user the wrong place to
+    // keep safe is a first-run trap.
+    console.log(`First run: generated local secrets in ${secretsPath} (private, never printed).`);
     console.log('Keep that file — it unlocks your encrypted API-key vault.');
   }
   const env = { ...process.env };

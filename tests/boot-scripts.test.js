@@ -47,7 +47,10 @@ describe('boot build scripts', () => {
     const canon = read('scripts/build-bootable-simple.js');
     assert.match(canon, /randomBytes\(12\)/);
     assert.match(canon, /ai-os-kernel\.root-password\.txt/);
-    assert.match(canon, /getty -n -l \/bin\/sh/, 'tty1 auto-login stays as documented');
+    assert.match(canon, /getty -n -l \/usr\/local\/bin\/ai-os-console/, 'tty1 auto-login stays as documented (banner, then shell)');
+    // First-boot banner is installed by the builder, not just shipped.
+    assert.match(canon, /ai-os-welcome\.sh/);
+    assert.match(canon, /usr', 'local', 'bin', 'ai-os-welcome'/);
   });
 
   it('image start.sh binds LAN so the dashboard is reachable', () => {

@@ -98,7 +98,10 @@ export const BUILTIN_THEMES = [
     id: 'light',
     name: 'Light',
     description: 'Bright and airy, for a daytime desk.',
-    colors: { background: '#f1f5f9', surface: '#ffffff', text: '#0f172a', muted: '#64748b', accent: '#0284c7' },
+    // muted darkened from #64748b: that was 4.34:1 on the background
+    // (below WCAG AA 4.5:1 for small text); #5b6b82 is 4.95:1 there
+    // and 5.43:1 on the white surface.
+    colors: { background: '#f1f5f9', surface: '#ffffff', text: '#0f172a', muted: '#5b6b82', accent: '#0284c7' },
     font: "system-ui, -apple-system, 'Segoe UI', sans-serif",
     spacing: 16,
     tileShape: 'rounded',
@@ -125,9 +128,29 @@ function mixHex(a, b, weightB) {
   return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
+function relativeLuminance(hex) {
+  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+export function contrastRatio(a, b) {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 /** Turn a theme into CSS custom properties the dashboard reads. */
 export function themeToCssVars(theme) {
   const c = theme.colors;
+  // Status/button text colors derived from the theme instead of
+  // hard-coded in the dashboard: white on the console theme's green
+  // accent was 2.28:1, and the old fixed error/ok greens/reds were
+  // ~2:1 on the light theme's white surface. Pick whichever of
+  // black/white reads better on the accent, and dark/light status
+  // colors by surface luminance, so custom themes stay readable too.
+  const onAccent = contrastRatio('#000000', c.accent) >= contrastRatio('#ffffff', c.accent)
+    ? '#000000' : '#ffffff';
+  const lightSurface = relativeLuminance(c.surface) > 0.35;
   return {
     '--theme-bg': c.background,
     '--theme-surface': c.surface,
@@ -138,6 +161,9 @@ export function themeToCssVars(theme) {
     '--theme-text': c.text,
     '--theme-muted': c.muted,
     '--theme-accent': c.accent,
+    '--theme-on-accent': onAccent,
+    '--theme-error': lightSurface ? '#b91c1c' : '#f87171',
+    '--theme-ok': lightSurface ? '#047857' : '#34d399',
     '--theme-font': theme.font,
     '--theme-gap': `${theme.spacing}px`,
     '--theme-radius': theme.tileShape === 'square' ? '4px' : theme.tileShape === 'pill' ? '999px' : '16px'
