@@ -50,6 +50,14 @@ describe('Dashboard startup regression', () => {
     assert.match(html, /if \(document\.readyState === 'loading'\)/);
     assert.match(html, /startDashboard\(\)/);
     assert.match(html, /Loading workspace\.\.\./);
+    // No PowerShell newline garbage in the CSS (it invalidated the
+    // .grid rule that followed it), and the layout-load fallback
+    // mirrors the full default layout, games/clock/music included.
+    assert.doesNotMatch(html, /`r`n/);
+    assert.match(html, /\.grid \{ display: grid;/);
+    for (const id of ['games', 'clock', 'chat', 'stats', 'apps', 'wifi', 'music']) {
+      assert.match(html, new RegExp(`\\{ id: '${id}', size: '[a-z]+' \\}`));
+    }
   });
 });
 
