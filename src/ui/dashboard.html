@@ -43,9 +43,15 @@
         .status-dot.offline { background: #94a3b8; animation: none; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 
-        /* Layout: 'rows' puts the games widget full-width on top. */
-        .loading-state { grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--theme-muted, #94a3b8); }
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--theme-gap, 16px); align-items: start; }
+        /* Layout: 'rows' puts the games widget full-width on top.
+           Masonry packing: tiny 8px auto-rows plus a JS-measured
+           row span per widget (packMasonry) so shorter widgets pack
+           tightly under each other instead of leaving blank space
+           under them next to a tall card. DOM order is untouched —
+           the saved layout order, move up/down and reload order are
+           exactly the list order; only visual placement packs. */
+        .loading-state { grid-column: 1 / -1; grid-row-end: span 16; text-align: center; padding: 48px 20px; color: var(--theme-muted, #94a3b8); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--theme-gap, 16px); align-items: start; grid-auto-rows: 8px; grid-auto-flow: row dense; }
         .grid.rows { grid-template-columns: repeat(12, 1fr); }
         .grid.rows .widget { grid-column: span 6; }
         .grid.rows .widget.size-wide { grid-column: span 12; }
@@ -253,6 +259,7 @@
         function widgetCard(id, title, innerHtml) {
             const div = document.createElement('div');
             div.className = 'widget';
+            div.dataset.widgetId = id;
             const size = (layout.widgets.find((w) => w.id === id) || {}).size || 'medium';
             div.classList.add(`size-${size}`);
             div.innerHTML = `
@@ -302,10 +309,60 @@
         function renderWidgets() {
             const grid = document.getElementById('widgetGrid');
             grid.innerHTML = '';
+            // Append strictly in saved layout order. Masonry packing
+            // below only sets grid row spans; it never reorders the
+            // DOM or the saved list, so move up/down and reload
+            // always reflect the user's chosen order.
             for (const w of layout.widgets) {
                 grid.appendChild(buildWidget(w.id));
             }
+            observeMasonry();
+            schedulePackMasonry();
         }
+
+        // --- Masonry packing -------------------------------------
+        // Each widget spans enough 8px grid rows to cover its real
+        // height; dense flow then tucks later widgets into the
+        // space under shorter ones instead of starting a new row
+        // below the tallest card. align-items: start keeps widget
+        // heights natural, so measuring them is stable (setting a
+        // span never changes a widget's own height -> no loop).
+        const MASONRY_ROW_PX = 8;
+        let masonryObserver = null;
+        let packQueued = false;
+
+        function packMasonry() {
+            packQueued = false;
+            const grid = document.getElementById('widgetGrid');
+            if (!grid) return;
+            const gap = parseFloat(getComputedStyle(grid).columnGap) || 16;
+            for (const el of grid.querySelectorAll('.widget')) {
+                const height = el.getBoundingClientRect().height;
+                if (!height) continue;
+                const span = Math.max(1, Math.ceil((height + gap) / (MASONRY_ROW_PX + gap)));
+                const value = `span ${span}`;
+                if (el.style.gridRowEnd !== value) el.style.gridRowEnd = value;
+            }
+        }
+
+        function schedulePackMasonry() {
+            if (packQueued) return;
+            packQueued = true;
+            requestAnimationFrame(packMasonry);
+        }
+
+        function observeMasonry() {
+            const grid = document.getElementById('widgetGrid');
+            if (!grid || typeof ResizeObserver === 'undefined') return;
+            if (masonryObserver) masonryObserver.disconnect();
+            // Re-pack when a widget's height changes: async content
+            // (presets, stats, chat messages), theme/font changes,
+            // or a window resize changing column widths.
+            masonryObserver = new ResizeObserver(schedulePackMasonry);
+            grid.querySelectorAll('.widget').forEach((el) => masonryObserver.observe(el));
+        }
+
+        window.addEventListener('resize', schedulePackMasonry);
 
         function buildWidget(id) {
             // Custom panels (made by the AI) render as cards whose
@@ -507,9 +564,9 @@
                 widgetDefs = {};
                 renderWidgets();
             }
-            void loadHardwareInfo();
-            void loadPresets();
-            void loadWiFiStatus();
+            void loadHardwareInfo().then(schedulePackMasonry);
+            void loadPresets().then(schedulePackMasonry);
+            void loadWiFiStatus().then(schedulePackMasonry);
             tickClock();
             wireStaticButtons();
         }

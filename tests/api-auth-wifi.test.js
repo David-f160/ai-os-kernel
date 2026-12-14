@@ -68,6 +68,17 @@ describe('Dashboard startup regression', () => {
     assert.match(html, /Choose a widget…/);
     assert.match(html, /--theme-inset/);
     assert.match(html, /--theme-border/);
+    // Masonry packing (2026-12-14): tiny auto-rows + measured row
+    // spans pack shorter widgets tightly, but rendering must stay
+    // strictly in saved layout order so move up/down and reload
+    // order are never scrambled by the packing.
+    assert.match(html, /grid-auto-rows: 8px;/);
+    assert.match(html, /grid-auto-flow: row dense;/);
+    assert.match(html, /function packMasonry\(\)/);
+    assert.match(html, /ResizeObserver/);
+    assert.match(html, /for \(const w of layout\.widgets\) \{\s*grid\.appendChild\(buildWidget\(w\.id\)\);/);
+    // Packing only sets row spans; it must not reorder DOM nodes.
+    assert.doesNotMatch(html, /packMasonry[\s\S]{0,800}appendChild/);
   });
 });
 
