@@ -118,15 +118,13 @@ test('restyle: real requests still work, including request questions', () => {
     ['make the tiles big', 'apply-theme', 'console'],
     ['clean it up', 'apply-theme', 'minimal-dark'],
     ['clean up the dashboard', 'apply-theme', 'minimal-dark'],
-    ['clean up', 'apply-theme', 'minimal-dark'],
     ['hide the games', 'hide-widget', undefined],
     ['remove the games widget', 'hide-widget', undefined],
     ['show the games', 'show-widget', undefined],
     ['bring back the games', 'show-widget', undefined],
     ['back to the default', 'reset', undefined],
     ['go back to the default layout', 'reset', undefined],
-    ['reset it', 'reset', undefined],
-    ['reset', 'reset', undefined]
+    ['reset the layout', 'reset', undefined]
   ];
   for (const [message, type, themeId] of cases) {
     const parsed = parseRestyle(message);

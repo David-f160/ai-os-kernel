@@ -1128,6 +1128,10 @@ export function initAPI(app, systemState) {
   app.post('/api/themes/import', validateApiKey, (req, res) => {
     const theme = req.body?.theme || req.body;
     try {
+      if (theme && typeof theme.id === 'string' && themeManager.getTheme(theme.id) &&
+          !themeManager.listThemes().find((t) => t.id === theme.id)?.builtin) {
+        return res.status(409).json({ error: `A theme with id '${theme.id}' already exists — rename it in the file or delete the existing theme first. Nothing was overwritten.` });
+      }
       const imported = themeManager.importTheme(theme);
       res.json({ message: `Theme '${imported.name}' imported`, theme: { id: imported.id, name: imported.name } });
     } catch (error) {
@@ -1204,7 +1208,7 @@ export function initAPI(app, systemState) {
     const panelWidgets = layoutManager.getLayout().widgets.filter((w) => w.id.startsWith('panel-'));
     let layout = layoutManager.reset();
     if (panelWidgets.length) {
-      layout = layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets] });
+      layout = layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets.slice(0, Math.max(0, 20 - layout.widgets.length))] });
     }
     res.json({ message: 'Layout reset to default (your panels stayed)', layout });
   });
@@ -1215,7 +1219,7 @@ export function initAPI(app, systemState) {
   // the music stream capability); upload/delete require auth. The
   // image is never part of a theme export.
 
-  app.get('/api/wallpaper', (req, res) => {
+  app.get('/api/wallpaper', validateApiKey, (req, res) => {
     res.json({ wallpaper: wallpaperManager.getMetadata() });
   });
 

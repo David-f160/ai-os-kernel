@@ -516,7 +516,7 @@ Understood requests include: "make me a panel with buttons for dark mode and gam
 
 **What a button can do — the allowlist, in plain words.** A panel is a definition (JSON), not code, and a button may only do one of these:
 
-- Apply a theme (dark / light / console)
+- Apply a theme (any built-in preset)
 - Apply a layout preset (games-first, or minimal — only chat and clock)
 - Show or hide a named widget
 - Switch the AI mode (local / hybrid / cloud)

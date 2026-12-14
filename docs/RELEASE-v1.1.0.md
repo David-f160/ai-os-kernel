@@ -38,7 +38,7 @@ API Keys widget, or install Ollama for fully local answers.
   toggles, confirm-first, power off by default, audit log)
 - Reminders & timers widget with chat/voice intent and due banner
 - Visual Theme Editor, wallpaper/gradient/pattern backgrounds, 6 new preset looks, layout settings (columns/title/greeting/clock/renames), expanded AI restyle
-- 377 automated tests
+- 378 automated tests
 
 ## Honest limits
 - Real hardware USB boot untested by us — your PC is the real test;

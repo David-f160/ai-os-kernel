@@ -244,7 +244,7 @@ export class LayoutManager {
         const seen = new Set();
         const widgets = (Array.isArray(parsed?.widgets) ? parsed.widgets : []).filter((w) => {
           if (!w || typeof w.id !== 'string' || seen.has(w.id)) return false;
-          if (!Object.hasOwn(WIDGETS, w.id) && !w.id.startsWith('panel-')) return false;
+          if (!Object.hasOwn(WIDGETS, w.id) && !(w.id.startsWith('panel-') && /^[a-z0-9][a-z0-9-]{0,63}$/.test(w.id.slice('panel-'.length)))) return false;
           if (!WIDGET_SIZES.includes(w.size)) return false;
           seen.add(w.id);
           return true;

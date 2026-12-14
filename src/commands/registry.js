@@ -296,7 +296,7 @@ export const COMMANDS = [
         .filter((w) => w.id.startsWith('panel-'));
       let layout = ctx.layoutManager.reset();
       if (panelWidgets.length) {
-        layout = ctx.layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets] });
+        layout = ctx.layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets.slice(0, Math.max(0, 20 - layout.widgets.length))] });
       }
       return {
         ok: true,

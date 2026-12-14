@@ -673,7 +673,8 @@ test('API: export of an image-background theme warns and excludes the image', as
 test('API: wallpaper upload/metadata/image/delete with auth and headers', async () => {
   const { server, base, auth } = await startApi();
   try {
-    const empty = await (await fetch(`${base}/api/wallpaper`)).json();
+    assert.equal((await fetch(`${base}/api/wallpaper`)).status, 401);
+    const empty = await (await fetch(`${base}/api/wallpaper`, { headers: auth })).json();
     assert.equal(empty.wallpaper, null);
 
     const unauth = await fetch(`${base}/api/wallpaper`, {
@@ -693,7 +694,7 @@ test('API: wallpaper upload/metadata/image/delete with auth and headers', async 
     assert.match(wallpaper.id, /^[a-f0-9]{32}$/);
     assert.equal(wallpaper.path, undefined);
 
-    const meta = await (await fetch(`${base}/api/wallpaper`)).json();
+    const meta = await (await fetch(`${base}/api/wallpaper`, { headers: auth })).json();
     assert.equal(meta.wallpaper.id, wallpaper.id);
 
     const image = await fetch(`${base}${wallpaper.url}`);
@@ -718,7 +719,7 @@ test('API: wallpaper upload/metadata/image/delete with auth and headers', async 
     const removed = await fetch(`${base}/api/wallpaper`, { method: 'DELETE', headers: auth });
     assert.equal(removed.status, 200);
     assert.equal((await removed.json()).removed, true);
-    assert.equal((await (await fetch(`${base}/api/wallpaper`)).json()).wallpaper, null);
+    assert.equal((await (await fetch(`${base}/api/wallpaper`, { headers: auth })).json()).wallpaper, null);
     assert.equal((await fetch(`${base}${wallpaper.url}`)).status, 404);
   } finally {
     await stopApi(server);
@@ -753,4 +754,16 @@ test('API: layout save carries settings; other routes keep the small body cap', 
   } finally {
     await stopApi(server);
   }
+});
+
+test('hardening: duplicate/import collisions, bare reset, panel salvage', async () => {
+  const { ThemeManager } = await import('../src/ui/themes.js');
+  const { parseRestyle } = await import('../src/ui/restyle.js');
+  const dir = mkdtempSync(join(tmpdir(), 'aios-hard-'));
+  const tm = new ThemeManager({ baseDir: dir });
+  tm.duplicateTheme('neon', 'mine', 'Mine');
+  assert.throws(() => tm.duplicateTheme('forest', 'mine', 'Clobber'), /already exists/);
+  assert.equal(parseRestyle('reset it'), null);
+  assert.equal(parseRestyle('clean up'), null);
+  assert.ok(parseRestyle('reset the layout'));
 });

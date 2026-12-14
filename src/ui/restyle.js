@@ -386,7 +386,6 @@ const RULES = [
       // here, and "a minimal install is best" does not match).
       anchored(String.raw`minimal(?:ist)?(?: look| style| layout| theme| mode)?`),
       anchored(String.raw`no clutter`),
-      anchored(String.raw`clean up`)
     ],
     action: { type: 'apply-theme', themeId: 'minimal-dark' },
     summary: 'Switched to the Minimal Dark theme — clean and uncluttered.'
@@ -402,7 +401,6 @@ const RULES = [
       // dashboard noun — never "chrome went back to the default
       // search engine".
       anchored(String.raw`(?:go )?back to (?:the )?default(?: layout| look| theme| dashboard| screen)?`),
-      anchored(String.raw`reset(?: it| everything)?`)
     ],
     action: { type: 'reset' },
     summary: 'Reset the dashboard to the default look and layout.'
@@ -569,15 +567,18 @@ function applyCustomizeTheme(action, themeManager) {
     delete patch.fontScaleDelta;
   }
   const patched = applyThemePatch(current, patch);
-  const isBuiltin = BUILTIN_THEMES.some((t) => t.id === current.id);
-  const saved = isBuiltin
-    ? themeManager.importTheme({
+  // Never mutate a built-in or an imported/user theme in place:
+  // AI restyles always land in 'my-look' (updated in place only
+  // when that is already the current theme), so the original
+  // theme the user picked/imported stays untouched and re-appliable.
+  const saved = current.id === 'my-look'
+    ? themeManager.importTheme(patched)
+    : themeManager.importTheme({
         ...patched,
         id: 'my-look',
         name: 'My Look',
         description: 'Your custom look, made by asking the AI.'
-      })
-    : themeManager.importTheme(patched);
+      });
   themeManager.applyTheme(saved.id);
   return saved;
 }
@@ -632,7 +633,11 @@ export function applyRestyle(parsed, managers) {
           return { applied: false, reason: 'Customization is not available right now.' };
         }
         themeManager.applyTheme('minimal-dark');
-        layoutManager.reset();
+        const panelWidgets = layoutManager.getLayout().widgets.filter((w) => w.id.startsWith('panel-'));
+        const layout = layoutManager.reset();
+        if (panelWidgets.length) {
+          layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets.slice(0, Math.max(0, 20 - layout.widgets.length))] });
+        }
         return { applied: true, summary: parsed.summary };
       }
       case 'customize-theme': {

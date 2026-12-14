@@ -773,6 +773,8 @@ export class ThemeManager {
 
   /** Copy any theme (built-in or user) to a new user theme id. */
   duplicateTheme(id, newId, newName) {
+    this.loadUserThemes();
+    if (this._userThemes.has(newId) || BUILTIN_THEMES.some((b) => b.id === newId)) throw new Error(`Theme id '${newId}' already exists (built-in or user theme) — pick another id`);
     const source = this.getTheme(id);
     if (!source) throw new Error(`Unknown theme: ${id}`);
     const copy = {
