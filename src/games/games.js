@@ -20,7 +20,7 @@
  */
 
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -97,20 +97,42 @@ function findExecutable(dir) {
   } catch {
     return null;
   }
-  const exts = process.platform === 'win32' ? ['.exe'] : ['', '.sh', '.x86_64'];
+  // Never the uninstaller / crash handler / redist installer that
+  // ships beside the game — clicking a tile must not run those.
+  const junk = /^(unins|uninstall|.*crash.*|.*setup.*|.*redist.*|.*prereq.*)/i;
+  const folderSlug = slug(basename(dir));
+  const candidates = [];
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
+    if (!entry.isFile() || junk.test(entry.name)) continue;
     const lower = entry.name.toLowerCase();
-    if (process.platform === 'win32' && !lower.endsWith('.exe')) continue;
-    if (process.platform !== 'win32' && (lower.endsWith('.so') || lower.endsWith('.dll'))) continue;
-    if (exts.some((ext) => lower.endsWith(ext)) || !entry.name.includes('.')) {
-      return join(dir, entry.name);
+    const full = join(dir, entry.name);
+    if (process.platform === 'win32') {
+      if (!lower.endsWith('.exe')) continue;
+    } else {
+      if (lower.endsWith('.so') || lower.endsWith('.dll') || lower.endsWith('.txt') || lower.endsWith('.png') || lower.endsWith('.jpg')) continue;
+      const scriptLike = lower.endsWith('.sh') || lower.endsWith('.x86_64');
+      let executableBit = false;
+      try { accessSync(full, constants.X_OK); executableBit = true; } catch { /* not executable */ }
+      if (!scriptLike && !executableBit) continue;
     }
+    // Prefer a binary named like the game folder.
+    const score = slug(entry.name.replace(/\.[^.]+$/, '')) === folderSlug ? 0 : 1;
+    candidates.push({ full, score });
   }
-  return null;
+  candidates.sort((a, b) => a.score - b.score);
+  return candidates[0]?.full || null;
 }
 
-/** Parse a .desktop file into { name, exec, categories } or null. */
+/** Tokenize an Exec line respecting double quotes. */
+function tokenizeExec(exec) {
+  const tokens = [];
+  const re = /"([^"]*)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(exec)) !== null) tokens.push(m[1] ?? m[2]);
+  return tokens;
+}
+
+/** Parse a .desktop file into { name, exec, args, categories } or null. */
 export function parseDesktopFile(path) {
   let text;
   try {
@@ -118,15 +140,29 @@ export function parseDesktopFile(path) {
   } catch {
     return null;
   }
+  // Only the [Desktop Entry] section counts — [Desktop Action ...]
+  // sections have their own Name/Exec and must not supply values.
+  const section = text.split(/^\[/m).find((part) => part.startsWith('Desktop Entry]'));
+  if (!section) return null;
   const get = (key) => {
-    const match = text.match(new RegExp(`^${key}=([^\\n]+)`, 'm'));
+    const match = section.match(new RegExp(`^${key}=([^\\n]+)`, 'm'));
     return match ? match[1].trim() : null;
   };
   const name = get('Name');
-  const exec = get('Exec');
-  if (!name || !exec) return null;
+  const execLine = get('Exec');
+  if (!name || !execLine) return null;
+  let tokens = tokenizeExec(execLine);
+  // Skip leading `env VAR=value ...` prefixes.
+  if (tokens[0] === 'env' || tokens[0]?.endsWith('/env')) {
+    tokens = tokens.slice(1);
+    while (tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0])) tokens = tokens.slice(1);
+  }
+  if (!tokens.length) return null;
+  const [exec, ...rest] = tokens;
+  // Strip freedesktop field codes (%U, %f, ...); keep real args.
+  const args = rest.filter((a) => !/^%[a-zA-Z]$/.test(a));
   const categories = (get('Categories') || '').split(';').filter(Boolean);
-  return { name, exec: exec.split(/\s+/)[0], categories };
+  return { name, exec, args, categories };
 }
 
 export function scanDesktopGames(extraDirs = []) {
@@ -157,7 +193,8 @@ export function scanDesktopGames(extraDirs = []) {
         name: parsed.name,
         source: 'desktop',
         path: execPath,
-        executable: execPath
+        executable: execPath,
+        args: parsed.args || []
       });
     }
   }
@@ -166,7 +203,9 @@ export function scanDesktopGames(extraDirs = []) {
 
 /** Resolve an Exec token to a real file: absolute path, or on PATH. */
 export function resolveExecutable(execToken) {
-  if (!execToken) return null;
+  if (!execToken || typeof execToken !== 'string') return null;
+  // A relative path with slashes must not resolve outside PATH/cwd.
+  if (execToken.includes('/') && !execToken.startsWith('/')) return null;
   if (execToken.startsWith('/')) {
     try {
       if (existsSync(execToken) && statSync(execToken).isFile()) return execToken;
@@ -177,7 +216,7 @@ export function resolveExecutable(execToken) {
   }
   // Bare command name — look on PATH (no shell involved).
   const separator = process.platform === 'win32' ? ';' : ':';
-  const pathDirs = (process.env.PATH || '').split(separator);
+  const pathDirs = (process.env.PATH || '').split(separator).filter(Boolean);
   for (const dir of pathDirs) {
     const candidate = join(dir, execToken);
     try {
@@ -199,7 +238,12 @@ export function scanGames(options = {}) {
   const desktop = scanDesktopGames(options.desktopDirs || []);
   const byId = new Map();
   for (const game of [...steam, ...desktop]) {
-    if (!byId.has(game.id)) byId.set(game.id, game);
+    // Slug collisions ("Game!" vs "Game?") get a suffix instead of
+    // one game silently hiding the other.
+    let id = game.id;
+    let n = 2;
+    while (byId.has(id)) id = `${game.id}-${n++}`;
+    byId.set(id, { ...game, id });
   }
   const games = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
   const notes = [];
@@ -218,7 +262,7 @@ export function scanGames(options = {}) {
  * executable is run detached with execFile (no shell); a game with no
  * detected executable cannot be launched and the caller is told why.
  */
-export function launchGame(games, id) {
+export async function launchGame(games, id) {
   if (typeof id !== 'string' || !GAME_ID_RE.test(id)) {
     return { success: false, error: 'Invalid game id' };
   }
@@ -227,7 +271,6 @@ export function launchGame(games, id) {
   if (!game.executable) {
     return { success: false, error: `No executable found for ${game.name} — cannot launch it` };
   }
-  // The executable came from our own scan, never from the request.
   const resolved = resolve(game.executable);
   try {
     if (!existsSync(resolved) || !statSync(resolved).isFile()) {
@@ -236,13 +279,27 @@ export function launchGame(games, id) {
   } catch {
     return { success: false, error: `Executable no longer exists: ${game.name}` };
   }
-  const child = execFile(resolved, [], {
-    detached: true,
-    stdio: 'ignore',
-    cwd: dirname(resolved)
+  // Report success only once the process actually spawns — a failed
+  // spawn (no exec bit, bad format) must not claim "Launched".
+  return new Promise((resolvePromise) => {
+    const child = execFile(resolved, Array.isArray(game.args) ? game.args : [], {
+      detached: true,
+      stdio: 'ignore',
+      cwd: dirname(resolved)
+    });
+    let settled = false;
+    child.once('error', (error) => {
+      if (settled) return;
+      settled = true;
+      resolvePromise({ success: false, error: `Could not launch ${game.name}: ${error.code || error.message}` });
+    });
+    child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolvePromise({ success: true, game: game.name, message: `Launched ${game.name}` });
+    });
   });
-  child.unref();
-  return { success: true, game: game.name, message: `Launched ${game.name}` };
 }
 
 export default scanGames;

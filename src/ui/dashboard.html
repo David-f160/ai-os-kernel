@@ -93,7 +93,7 @@
         }
         input:focus, select:focus { outline: none; border-color: var(--theme-accent, #3b82f6); }
 
-        .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 12px; }
+        .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
         .preset-option {
             padding: 12px; background: var(--theme-inset, rgba(255, 255, 255, 0.05));
             border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.1)); border-radius: 8px;
@@ -171,6 +171,10 @@
             .chat-input .btn { padding: 12px 16px; }
             #addWidgetSelect { min-width: 0; flex: 1; }
         }
+            .message, .game-name, .widget h2 { overflow-wrap: anywhere; }
+        body.lightweight *, body.lightweight *::before, body.lightweight *::after { animation: none !important; transition: none !important; }
+        @media (max-width: 700px) { .grid.rows .widget { grid-column: 1 / -1 !important; } }
+        button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--theme-accent, #3b82f6); outline-offset: 2px; }
     </style>
 </head>
 <body>
@@ -183,7 +187,7 @@
             </div>
             <div class="header-controls">
                 <div class="status-indicator"><div class="status-dot offline" id="aiStatusDot"></div><span id="aiStatusLabel">Checking AI…</span></div>
-                <select id="themeSelect" title="Theme"></select>
+                <select id="themeSelect" title="Theme" aria-label="Theme"></select>
                 <button class="btn" id="resetBtn" title="Reset to the default look and layout">Reset look</button>
             </div>
         </div>
@@ -210,6 +214,8 @@
         let widgetDefs = {};
         let games = [];
         let panels = [];
+        let panelsLoadFailed = false;
+        let gamesLoadFailed = false;
 
         const headers = { 'Content-Type': 'application/json' };
 
@@ -242,7 +248,9 @@
                 select.appendChild(opt);
             });
             select.onchange = async () => {
-                await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId: select.value, apiKey: API_KEY }) });
+                try {
+                    await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId: select.value, apiKey: API_KEY }) });
+                } catch (e) { alert(`Could not apply theme: ${e.message}`); }
                 await refresh();
             };
         }
@@ -273,8 +281,11 @@
             try {
                 const data = await api('/panels');
                 panels = data.panels || [];
+                panelsLoadFailed = false;
             } catch (e) {
-                panels = [];
+                // Keep last known panels; a transient failure must not
+                // render healthy panels as "gone" and invite deletion.
+                panelsLoadFailed = true;
             }
         }
 
@@ -282,8 +293,9 @@
             try {
                 const data = await api('/games');
                 games = data.games || [];
+                gamesLoadFailed = false;
             } catch (e) {
-                games = [];
+                gamesLoadFailed = true;
             }
         }
 
@@ -292,7 +304,7 @@
             div.className = 'widget';
             div.dataset.widgetId = id;
             const size = (layout.widgets.find((w) => w.id === id) || {}).size || 'medium';
-            div.classList.add(`size-${size}`);
+            div.classList.add(`size-${['small','medium','large','wide'].includes(size) ? size : 'medium'}`);
             div.innerHTML = `
                 <div class="widget-head"><h2>${escapeHtml(title)}</h2>
                     <div class="widget-controls">
@@ -333,7 +345,9 @@
             } else {
                 return;
             }
-            await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+            try {
+                await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+            } catch (e) { alert(e.message); }
             await refresh();
         }
 
@@ -401,7 +415,7 @@
             if (id.startsWith('panel-')) {
                 const panelId = id.slice('panel-'.length);
                 const panel = panels.find((p) => p.id === panelId);
-                if (!panel) return widgetCard(id, 'Panel', `<p class="muted">This panel is gone — remove it with the ✕ above.</p>`);
+                if (!panel) return widgetCard(id, 'Panel', panelsLoadFailed ? `<p class="muted">Couldn't load panels right now — refresh the page to retry. (Not deleted.)</p>` : `<p class="muted">This panel is gone — remove it with the ✕ above.</p>`);
                 const buttons = panel.buttons.map((b) => `
                     <button class="btn" data-panel="${escapeHtml(panel.id)}" data-button="${escapeHtml(b.id)}">${escapeHtml(b.label)}</button>`).join(' ');
                 const card = widgetCard(id, panel.title, `
@@ -421,7 +435,9 @@
             switch (id) {
                 case 'games': {
                     const tiles = games.length === 0
-                        ? `<p class="games-empty">No games found — install a game (for example via Steam) and it will show up here as a tile.</p>`
+                        ? (gamesLoadFailed
+                            ? `<p class="games-empty">Couldn't scan for games right now — refresh to retry.</p>`
+                            : `<p class="games-empty">No games found — install a game (for example via Steam) and it will show up here as a tile.</p>`)
                         : `<div class="games-row">${games.map((g) => `
                             <button class="game-tile" data-game="${escapeHtml(g.id)}">
                                 <span class="game-name">${escapeHtml(g.name)}</span>
@@ -751,10 +767,13 @@
 
             let suggested = null;
             if (hw.status === 'fulfilled') {
-                const { score, ram } = hw.value.hardware;
-                set('cpuScore', score);
-                set('ram', `${ram} GB`);
-                suggested = score >= 100 ? '70B (Large)' : score >= 70 ? '8B (Medium)' : score >= 40 ? '1B (Small)' : '500MB (Tiny)';
+                const { score, ram, estimated } = hw.value.hardware;
+                set('cpuScore', estimated ? 'Unknown' : score);
+                set('ram', estimated ? 'Unknown' : `${ram} GB`);
+                // RAM guard matches the server model picker: big
+                // models need the RAM to hold them, score alone isn't enough.
+                suggested = estimated ? null
+                    : ram >= 64 ? '70B (Large)' : ram >= 16 ? '8B (Medium)' : ram >= 8 ? '3B (Small)' : '1B (Tiny)';
             }
 
             const dot = document.getElementById('aiStatusDot');
@@ -768,7 +787,7 @@
                     set('modelScore', cloudModel || modelName || 'Cloud model');
                     set('aiReady', `Cloud${cloudProvider ? ` (${cloudProvider})` : ''}`);
                     if (dot) dot.className = 'status-dot';
-                    if (label) label.textContent = 'Cloud AI ready';
+                    if (label) label.textContent = 'Cloud key saved';
                     set('statsNote', 'Cloud key saved — chat shuffles through your keys/models in rotation order, then falls back to local. Hardware score combines CPU, RAM and GPU.');
                 } else if (backend === 'mock') {
                     // Honest demo state: no real model is answering yet.
@@ -855,10 +874,16 @@
                 if (data.response?.type === 'restyle' || data.response?.type === 'panel') await refresh();
             } catch (e) {
                 addMessage('ai', 'Sorry, I could not connect to the AI. Please check if the server is running.');
+                input.value = message; // don't lose the typed message
             }
         }
 
         async function refresh() {
+            // Lightweight mode actually turns dashboard animations off.
+            try {
+                const perf = await api('/performance');
+                document.body.classList.toggle('lightweight', Boolean(perf.performance?.lightweight));
+            } catch { /* profile optional */ }
             await Promise.allSettled([loadThemes(), loadGames(), loadPanels()]);
             try {
                 await loadLayout();
@@ -912,7 +937,9 @@
         }
 
         document.getElementById('resetBtn').addEventListener('click', async () => {
-            await api('/layout/reset', { method: 'POST', headers, body: JSON.stringify({ apiKey: API_KEY }) });
+            try {
+                await api('/layout/reset', { method: 'POST', headers, body: JSON.stringify({ apiKey: API_KEY }) });
+            } catch (e) { alert(`Could not reset: ${e.message}`); }
             await refresh();
         });
 
@@ -920,7 +947,9 @@
             const select = document.getElementById('addWidgetSelect');
             if (!select.value) return;
             const widgets = [...layout.widgets, { id: select.value, size: widgetDefs[select.value]?.defaultSize || 'medium' }];
-            await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+            try {
+                await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+            } catch (e) { alert(`Could not add widget: ${e.message}`); }
             await refresh();
         });
 

@@ -15,7 +15,9 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export function configsDir() {
-  return join(repoRoot, 'configs');
+  // AI_OS_CONFIG_DIR lets tests (and portable installs) keep config
+  // somewhere else; default is the repo's configs/ directory.
+  return process.env.AI_OS_CONFIG_DIR || join(repoRoot, 'configs');
 }
 
 /**

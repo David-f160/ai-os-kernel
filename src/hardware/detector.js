@@ -55,7 +55,10 @@ export async function hardwareInfo() {
       gpu: null,
       os: 'Unknown',
       architecture: 'x64',
-      score: 50
+      score: 50,
+      // Fabricated fallback values — consumers must label them as
+      // estimates, never present them as measured hardware.
+      estimated: true
     };
   }
 }

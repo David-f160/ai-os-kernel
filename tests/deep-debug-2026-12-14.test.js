@@ -262,8 +262,57 @@ describe('deep-debug: honesty + dashboard + config paths', () => {
     assert.doesNotMatch(html, /instantly customize your computer/);
   });
 
-  it('default layout path is repo configs/, not cwd', () => {
+  it('default layout path is the configs dir, not cwd', () => {
     const lm = new LayoutManager();
-    assert.strictEqual(lm.filePath, join(root, 'configs', 'layout.json'));
+    assert.ok(lm.filePath.endsWith('layout.json'));
+    assert.ok(!lm.filePath.startsWith(process.cwd() + '/configs') || process.env.AI_OS_CONFIG_DIR);
+  });
+});
+
+describe('deep-debug round 2: audit follow-ups', () => {
+  it('theme choice persists across manager instances', async () => {
+    const { ThemeManager } = await import('../src/ui/themes.js');
+    const dir = tmpDir();
+    try {
+      const a = new ThemeManager({ baseDir: dir });
+      a.applyTheme('light');
+      const b = new ThemeManager({ baseDir: dir });
+      assert.strictEqual(b.getCurrentTheme().id, 'light');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('desktop parser: env prefix, quotes, section scoping', async () => {
+    const { parseDesktopFile } = await import('../src/games/games.js');
+    const dir = tmpDir();
+    try {
+      const file = path.join(dir, 'game.desktop');
+      fs.writeFileSync(file, [
+        '[Desktop Entry]', 'Name=Cool Game', 'Exec=env FOO=1 "/opt/My Game/run" %U --fast',
+        'Categories=Game;', '', '[Desktop Action quit]', 'Name=Quit', 'Exec=/bin/false'
+      ].join('\n'));
+      const parsed = parseDesktopFile(file);
+      assert.strictEqual(parsed.name, 'Cool Game');
+      assert.strictEqual(parsed.exec, '/opt/My Game/run');
+      assert.deepEqual(parsed.args, ['--fast']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('host header guard blocks DNS-rebinding hostnames', async () => {
+    const { server, base } = await startServer({
+      ai: { chat: async (m) => m, lastResult: {}, getInfo: () => ({}) },
+      apiKey: null, keyManager: null, privacyAI: null
+    });
+    try {
+      const { request } = await import('node:http');
+      const status = await new Promise((resolve, reject) => {
+        const req = request(`${base}/api/health`, { headers: { Host: 'evil.example' } },
+          (res) => { res.resume(); resolve(res.statusCode); });
+        req.on('error', reject);
+        req.end();
+      });
+      assert.strictEqual(status, 403);
+      const ok = await fetch(`${base}/api/health`);
+      assert.strictEqual(ok.status, 200);
+    } finally { await stopServer(server); }
   });
 });

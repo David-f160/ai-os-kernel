@@ -49,8 +49,8 @@ export function validateTheme(theme) {
       }
     }
   }
-  if (typeof theme.font !== 'string' || !theme.font.trim() || theme.font.length > 80) {
-    errors.push('font must be a non-empty font-family string');
+  if (typeof theme.font !== 'string' || !/^[\w\s,'"-]+$/.test(theme.font) || theme.font.length > 80) {
+    errors.push('font must be a plain font-family name (letters, spaces, commas, quotes)');
   }
   if (typeof theme.spacing !== 'number' || theme.spacing < 0 || theme.spacing > 48) {
     errors.push('spacing must be a number between 0 and 48 (px)');
@@ -61,8 +61,10 @@ export function validateTheme(theme) {
   if (theme.layout && !['grid', 'rows'].includes(theme.layout)) {
     errors.push("layout must be 'grid' or 'rows'");
   }
-  if (theme.backgroundImage !== undefined && typeof theme.backgroundImage !== 'string') {
-    errors.push('backgroundImage must be a string (a URL or file path on your own machine)');
+  if (theme.backgroundImage !== undefined &&
+      (typeof theme.backgroundImage !== 'string' || theme.backgroundImage.length > 500 ||
+       /^\s*(javascript|data):/i.test(theme.backgroundImage))) {
+    errors.push('backgroundImage must be a short URL or file path (no javascript:/data: URIs)');
   }
   return errors;
 }
@@ -148,14 +150,27 @@ export class ThemeManager {
   constructor(options = {}) {
     this.baseDir = options.baseDir || configsDir();
     this.themesDir = join(this.baseDir, 'themes');
-    this.currentId = options.defaultThemeId || DEFAULT_THEME_ID;
     this._userThemes = new Map();
+    // The chosen theme persists across restarts (configs/theme.json),
+    // like layout/panels/performance already did.
+    this.currentId = options.defaultThemeId || this._loadPersistedThemeId() || DEFAULT_THEME_ID;
+  }
+
+  _loadPersistedThemeId() {
+    try {
+      const parsed = JSON.parse(readFileSync(join(this.baseDir, 'theme.json'), 'utf8'));
+      return typeof parsed?.currentId === 'string' ? parsed.currentId : null;
+    } catch {
+      return null;
+    }
   }
 
   loadUserThemes() {
     this._userThemes.clear();
     if (!existsSync(this.themesDir)) return;
-    for (const file of readdirSync(this.themesDir)) {
+    let files;
+    try { files = readdirSync(this.themesDir); } catch { return; }
+    for (const file of files) {
       if (!file.endsWith('.json')) continue;
       try {
         const theme = JSON.parse(readFileSync(join(this.themesDir, file), 'utf8'));
@@ -199,6 +214,8 @@ export class ThemeManager {
     const theme = this.getTheme(id);
     if (!theme) throw new Error(`Unknown theme: ${id}`);
     this.currentId = theme.id;
+    try { writeJsonAtomic(join(this.baseDir, 'theme.json'), { currentId: theme.id }); }
+    catch (error) { console.warn(`[Themes] Could not persist theme choice: ${error.message}`); }
     return theme;
   }
 

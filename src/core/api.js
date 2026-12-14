@@ -9,7 +9,9 @@
  */
 
 import express from 'express';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { configsDir, writeJsonAtomic } from './config-paths.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { personalize, PRESETS } from '../personalization/personalizer.js';
@@ -32,6 +34,20 @@ function secretEquals(a, b) {
 }
 
 export function initAPI(app, systemState) {
+  app.disable('x-powered-by');
+  // DNS-rebinding guard: a website whose domain rebinds to 127.0.0.1
+  // arrives with its own hostname in Host. Only localhost / IP-literal
+  // hosts are accepted (LAN access by IP still works when opted in).
+  app.use((req, res, next) => {
+    const host = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+    if (host && host !== 'localhost' && !isIp) {
+      return res.status(403).json({ error: 'Forbidden host' });
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   app.use(express.json({ limit: '256kb' }));
   // Body-parser failures (malformed JSON, oversized payload) must be
   // clean JSON errors — never Express's HTML stack-trace page, which
@@ -51,6 +67,30 @@ export function initAPI(app, systemState) {
   const layoutManager = systemState.layoutManager || (systemState.layoutManager = new LayoutManager());
   const panelManager = systemState.panelManager || (systemState.panelManager = new PanelManager());
   const performanceManager = systemState.performanceManager || (systemState.performanceManager = new PerformanceManager());
+
+  // Bootstrap (open API before first key) must happen only once,
+  // ever: deleting the last key or restarting must not reopen it.
+  // A persisted flag + a hashed copy of the single key (never the
+  // key itself) live in configs/.
+  const setupFlagPath = join(configsDir(), '.setup-complete.json');
+  const singleKeyHashPath = join(configsDir(), '.single-key.json');
+  function setupCompleted() {
+    return existsSync(setupFlagPath);
+  }
+  function markSetupCompleted() {
+    try { writeJsonAtomic(setupFlagPath, { completedAt: new Date().toISOString() }); } catch { /* best effort */ }
+  }
+  function singleKeyHash() {
+    try { return JSON.parse(readFileSync(singleKeyHashPath, 'utf8'))?.sha256 || null; }
+    catch { return null; }
+  }
+  function matchesSingleKey(presented) {
+    if (typeof presented !== 'string' || !presented) return false;
+    if (systemState.apiKey && secretEquals(presented, systemState.apiKey)) return true;
+    const hash = singleKeyHash();
+    if (!hash) return false;
+    return secretEquals(createHash('sha256').update(presented).digest('hex'), hash);
+  }
 
   /** The live OS pieces a panel button's action needs. */
   function panelContext() {
@@ -132,7 +172,7 @@ export function initAPI(app, systemState) {
   // state-changing POST, and honest: connecting is not implemented,
   // so it must never report a fake success.
   app.post('/api/wifi/connect', validateApiKey, async (req, res) => {
-    const { ssid } = req.body;
+    const { ssid } = req.body || {};
 
     if (!ssid) {
       return res.status(400).json({ error: 'SSID is required' });
@@ -151,7 +191,7 @@ export function initAPI(app, systemState) {
   // key-management endpoints stay open so the first key can be created.
   // Once any key exists, auth is required everywhere below.
   async function hasAnyKey() {
-    if (systemState.apiKey) return true;
+    if (systemState.apiKey || singleKeyHash()) return true;
     if (systemState.keyManager?.initialized) {
       // Metadata count only — no need to decrypt every key per request.
       if (typeof systemState.keyManager.hasKeys === 'function') {
@@ -168,11 +208,19 @@ export function initAPI(app, systemState) {
   // On a fresh install with no key configured yet, requests pass through
   // so the first key can be set; see hasAnyKey().
   async function validateApiKey(req, res, next) {
+    try {
+      return await validateApiKeyInner(req, res, next);
+    } catch (error) {
+      return res.status(500).json({ error: 'Auth check failed' });
+    }
+  }
+
+  async function validateApiKeyInner(req, res, next) {
     const apiKey = req.body?.apiKey || req.query?.apiKey || req.headers['x-api-key'];
     const keyId = req.body?.keyId || req.query?.keyId;
 
     if (!apiKey) {
-      if (await hasAnyKey()) {
+      if ((await hasAnyKey()) || setupCompleted()) {
         return res.status(401).json({ error: 'API key required' });
       }
       return next();
@@ -182,14 +230,14 @@ export function initAPI(app, systemState) {
     // bootstrap and open anyway, so an unmatched presented key (e.g.
     // a stale/demo key in a client) must not lock the user out. Once
     // any real key exists, the checks below apply in full.
-    if (!(await hasAnyKey())) {
+    if (!(await hasAnyKey()) && !setupCompleted()) {
       return next();
     }
 
     // Single key mode (backward compatible) — a match passes; otherwise
     // fall through to the multi-key check instead of rejecting outright,
     // so a valid multi-key still works when a single key is also set.
-    if (!keyId && systemState.apiKey && secretEquals(apiKey, systemState.apiKey)) {
+    if (!keyId && matchesSingleKey(apiKey)) {
       return next();
     }
 
@@ -215,15 +263,19 @@ export function initAPI(app, systemState) {
   // Auth is required once any key exists; on a fresh install (no keys yet)
   // the request passes through so the first key can be created.
   async function requireAuthOnceConfigured(req, res, next) {
-    if (await hasAnyKey()) {
-      return validateApiKey(req, res, next);
+    try {
+      if ((await hasAnyKey()) || setupCompleted()) {
+        return validateApiKey(req, res, next);
+      }
+      return next();
+    } catch (error) {
+      return res.status(500).json({ error: 'Auth check failed' });
     }
-    return next();
   }
 
   // AI chat endpoint with system customization and multi-key support
   app.post('/api/chat', validateApiKey, async (req, res) => {
-    const { message, apiKey, keyId, context } = req.body;
+    const { message, apiKey, keyId, context } = req.body || {};
 
     // A message is required — never call .toLowerCase() on undefined.
     if (typeof message !== 'string' || !message.trim()) {
@@ -311,15 +363,10 @@ export function initAPI(app, systemState) {
       let response;
 
       if (isCustomizationRequest) {
-        // Handle personalization request - with company data isolation.
-        // Only enforced when the privacy layer is actually running.
-        if (systemState.privacyAI) {
-          const privacyResult = await systemState.privacyAI.evaluatePrivacy('ai_request', message);
-          if (!privacyResult?.approved && systemState.privacyAI.level !== 'basic') {
-            return res.status(403).json({ error: 'Privacy policy violation', reason: privacyResult.reason });
-          }
-        }
-
+        // Personalization planning is local-only (no cloud, no OS
+        // changes), so no privacy gate applies here. (Path-based
+        // privacy rules must never run over chat text — they blocked
+        // innocent messages and logged them.)
         const personalizationResult = await personalize(message, context);
         response = {
           text: 'Here is a customization plan for that — heads up, it is a plan only and nothing on your computer was changed yet. For changes that apply right now, try "make it dark", "put my games on the front screen", or the theme/layout controls.',
@@ -514,22 +561,31 @@ export function initAPI(app, systemState) {
   // Reset the dashboard to the shipped default look and layout.
   app.post('/api/layout/reset', validateApiKey, (req, res) => {
     themeManager.applyTheme('minimal-dark');
-    const layout = layoutManager.reset();
-    res.json({ message: 'Layout reset to default', layout });
+    const panelWidgets = layoutManager.getLayout().widgets.filter((w) => w.id.startsWith('panel-'));
+    let layout = layoutManager.reset();
+    if (panelWidgets.length) {
+      layout = layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets] });
+    }
+    res.json({ message: 'Layout reset to default (your panels stayed)', layout });
   });
 
   // Games actually installed on this machine (Steam + .desktop files).
   app.get('/api/games', (req, res) => {
     const result = scanGames();
     systemState.games = result.games;
-    res.json(result);
+    // Absolute paths stay server-side (launch needs them); the API
+    // only exposes id/name/source.
+    res.json({
+      ...result,
+      games: result.games.map(({ id, name, source }) => ({ id, name, source }))
+    });
   });
 
   // Launch a game by id — only ids from the last scan are accepted,
   // never a raw path from the caller.
-  app.post('/api/games/launch', validateApiKey, (req, res) => {
+  app.post('/api/games/launch', validateApiKey, async (req, res) => {
     const { id } = req.body || {};
-    const result = launchGame(systemState.games || [], id);
+    const result = await launchGame(systemState.games || [], id);
     if (!result.success) return res.status(400).json({ error: result.error });
     res.json(result);
   });
@@ -612,9 +668,9 @@ export function initAPI(app, systemState) {
     // single key was checked, so with only vault keys configured an
     // unauthenticated caller could set their own single key and take
     // over the API.)
-    if (await hasAnyKey()) {
+    if ((await hasAnyKey()) || setupCompleted()) {
       const presented = currentApiKey || req.headers['x-api-key'];
-      let proven = secretEquals(presented, systemState.apiKey);
+      let proven = matchesSingleKey(presented);
       if (!proven && systemState.keyManager?.initialized) {
         const keys = await systemState.keyManager.getAllKeys();
         proven = keys.some(k => secretEquals(k.key, presented) && k.enabled);
@@ -625,6 +681,10 @@ export function initAPI(app, systemState) {
     }
     if (typeof apiKey === 'string' && apiKey.length > 10) {
       systemState.apiKey = apiKey;
+      try {
+        writeJsonAtomic(singleKeyHashPath, { sha256: createHash('sha256').update(apiKey).digest('hex') });
+      } catch { /* in-memory key still works this run */ }
+      markSetupCompleted();
       res.json({ message: 'API key set successfully' });
     } else {
       res.status(400).json({ error: 'Invalid API key' });
@@ -659,7 +719,7 @@ export function initAPI(app, systemState) {
   // the caller must authenticate (the auth key goes in `apiKey`, the new
   // key being added goes in `key`).
   app.post('/api/keys', requireAuthOnceConfigured, async (req, res) => {
-    const { provider, key, apiUrl, priority, model } = req.body;
+    const { provider, key, apiUrl, priority, model } = req.body || {};
 
     if (!provider || !Object.keys(PROVIDERS).includes(provider)) {
       return res.status(400).json({ error: 'Invalid provider', providers: Object.keys(PROVIDERS) });
@@ -692,6 +752,7 @@ export function initAPI(app, systemState) {
         model: typeof model === 'string' ? model : undefined
       });
 
+      markSetupCompleted();
       // A newly added key takes effect immediately — refresh the hybrid
       // engine's cloud config so the next chat can use it without a restart.
       try { await systemState.ai?.refreshCloudConfig?.(); } catch { /* status only */ }
@@ -757,7 +818,7 @@ export function initAPI(app, systemState) {
   });
 }
 
-// Helper functions (would be implemented with actual WiFi libraries)
+// Demo WiFi scan data (labelled backend:'mock' in the response).
 async function scanWiFiNetworks() {
   return [
     { ssid: 'Home WiFi', signal: -50, secured: true, channel: 6 },

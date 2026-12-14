@@ -261,16 +261,16 @@ test('games scan with no games returns an honest empty state, not fake games', (
   }
 });
 
-test('launchGame only launches ids from the scan, never a caller-supplied path', () => {
+test('launchGame only launches ids from the scan, never a caller-supplied path', async () => {
   const games = [
     { id: 'steam-celeste', name: 'Celeste', source: 'steam', path: '/x', executable: null },
     { id: 'steam-fake', name: 'Fake', source: 'steam', path: '/x', executable: process.platform === 'win32' ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe') : '/bin/true' }
   ];
-  assert.deepEqual(launchGame(games, 'nope').success, false);
-  assert.deepEqual(launchGame(games, '/bin/rm').success, false);
-  assert.deepEqual(launchGame(games, 'steam-celeste').success, false); // no executable
-  const launched = launchGame(games, 'steam-fake');
+  assert.deepEqual((await launchGame(games, 'nope')).success, false);
+  assert.deepEqual((await launchGame(games, '/bin/rm')).success, false);
+  assert.deepEqual((await launchGame(games, 'steam-celeste')).success, false); // no executable
+  const launched = await launchGame(games, 'steam-fake');
   assert.equal(launched.success, true);
   assert.equal(launched.game, 'Fake');
-  assert.deepEqual(launchGame([], 'steam-fake').success, false);
+  assert.deepEqual((await launchGame([], 'steam-fake')).success, false);
 });

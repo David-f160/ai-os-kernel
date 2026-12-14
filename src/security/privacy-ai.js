@@ -447,8 +447,7 @@ export class PrivacyAI {
       monitor: options.monitor || []
     };
 
-    console.log('[PrivacyAI] Configuring firewall:', rules);
-    return { success: true, rules };
+    return { success: false, applied: false, backend: 'not-implemented', rules, message: 'Firewall configuration is not implemented — no rules were changed' };
   }
 
   /**

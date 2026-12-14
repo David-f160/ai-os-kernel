@@ -205,12 +205,14 @@ export function runPanelAction(action, context = {}) {
           layoutManager.moveWidget('games', 0);
           return { success: true, message: 'Games moved to the front of the screen.' };
         }
-        // minimal: keep only chat + clock.
+        // minimal: chat + clock, plus any custom panels (orphaning a
+        // panel would make it unreachable — it stays on screen).
         const layout = layoutManager.getLayout();
-        const kept = layout.widgets.filter((w) => w.id === 'chat' || w.id === 'clock');
-        const widgets = kept.length > 0 ? kept : [{ id: 'chat', size: 'large' }, { id: 'clock', size: 'small' }];
+        const kept = layout.widgets.filter((w) => w.id === 'chat' || w.id === 'clock' || w.id.startsWith('panel-'));
+        const widgets = kept.some((w) => w.id === 'chat') ? kept
+          : [{ id: 'chat', size: 'large' }, { id: 'clock', size: 'small' }, ...kept];
         layoutManager.save({ ...layout, widgets });
-        return { success: true, message: 'Minimal layout — only chat and clock on screen.' };
+        return { success: true, message: 'Minimal layout — chat, clock, and your panels on screen.' };
       }
       case 'show-widget': {
         if (!layoutManager) return { success: false, message: 'Layout is not available right now.' };
@@ -261,8 +263,12 @@ export function runPanelAction(action, context = {}) {
           return { success: false, message: 'Customization is not available right now.' };
         }
         themeManager.applyTheme('minimal-dark');
-        layoutManager.reset();
-        return { success: true, message: 'Layout reset to default.' };
+        const panelWidgets = layoutManager.getLayout().widgets.filter((w) => w.id.startsWith('panel-'));
+        const layout = layoutManager.reset();
+        if (panelWidgets.length) {
+          layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets] });
+        }
+        return { success: true, message: 'Layout reset to default (your panels stayed).' };
       }
       default:
         return { success: false, message: 'That action is not allowed.' };
@@ -316,6 +322,7 @@ export class PanelManager {
   }
 
   createPanel(panel) {
+    if (!this._loaded) this.load();
     const errors = validatePanel(panel);
     if (errors.length > 0) {
       const error = new Error(`Invalid panel: ${errors.join('; ')}`);

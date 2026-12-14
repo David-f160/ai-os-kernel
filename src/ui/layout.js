@@ -95,8 +95,18 @@ export class LayoutManager {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
       const errors = validateLayout(parsed);
       if (errors.length > 0) {
-        console.warn(`[Layout] Saved layout invalid (${errors.join('; ')}) — using default`);
-        this.layout = defaultLayout();
+        // Salvage the valid widgets instead of discarding the whole
+        // saved layout over one bad entry.
+        const seen = new Set();
+        const widgets = (Array.isArray(parsed?.widgets) ? parsed.widgets : []).filter((w) => {
+          if (!w || typeof w.id !== 'string' || seen.has(w.id)) return false;
+          if (!Object.hasOwn(WIDGETS, w.id) && !w.id.startsWith('panel-')) return false;
+          if (!WIDGET_SIZES.includes(w.size)) return false;
+          seen.add(w.id);
+          return true;
+        });
+        console.warn(`[Layout] Saved layout had problems (${errors.join('; ')}) — kept ${widgets.length} valid widget(s)`);
+        this.layout = widgets.length ? { version: 1, widgets } : defaultLayout();
       } else {
         this.layout = parsed;
       }
