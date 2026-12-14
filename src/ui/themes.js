@@ -106,12 +106,23 @@ export const BUILTIN_THEMES = [
 
 export const DEFAULT_THEME_ID = 'minimal-dark';
 
+function mixHex(a, b, weightB) {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  const mixed = pa.map((v, i) => Math.round(v + (pb[i] - v) * weightB));
+  return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
 /** Turn a theme into CSS custom properties the dashboard reads. */
 export function themeToCssVars(theme) {
   const c = theme.colors;
   return {
     '--theme-bg': c.background,
     '--theme-surface': c.surface,
+    // Derived so inset tiles/bubbles/inputs and borders stay visible
+    // on light surfaces too, not just dark ones.
+    '--theme-inset': mixHex(c.surface, c.background, 0.55),
+    '--theme-border': mixHex(c.surface, c.muted, 0.45),
     '--theme-text': c.text,
     '--theme-muted': c.muted,
     '--theme-accent': c.accent,

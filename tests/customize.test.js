@@ -66,6 +66,12 @@ test('theme manager: list, apply, unknown theme, export/import round-trip', () =
   const css = themeToCssVars(exported);
   assert.equal(css['--theme-accent'], '#0284c7');
   assert.equal(css['--theme-radius'], '16px');
+  // Derived inset/border keep tiles and bubbles visible on the
+  // light theme's white surface (not white-on-white).
+  assert.match(css['--theme-inset'], /^#[0-9a-f]{6}$/);
+  assert.notEqual(css['--theme-inset'], '#ffffff');
+  assert.match(css['--theme-border'], /^#[0-9a-f]{6}$/);
+  assert.notEqual(css['--theme-border'], '#ffffff');
 
   const custom = {
     id: 'my-neon', name: 'My Neon', description: 'Made it myself',

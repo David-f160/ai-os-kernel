@@ -38,12 +38,14 @@
         .header-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
         .status-indicator { display: flex; align-items: center; gap: 8px; }
-        .status-dot { width: 12px; height: 12px; background: #10b981; border-radius: 50%; animation: pulse 2s infinite; }
+        .status-dot { width: 12px; height: 12px; background: #10b981; border-radius: 50%; animation: pulse 2s infinite; flex: none; }
+        .status-dot.mock { background: #f59e0b; }
+        .status-dot.offline { background: #94a3b8; animation: none; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 
         /* Layout: 'rows' puts the games widget full-width on top. */
         .loading-state { grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--theme-muted, #94a3b8); }
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--theme-gap, 16px); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--theme-gap, 16px); align-items: start; }
         .grid.rows { grid-template-columns: repeat(12, 1fr); }
         .grid.rows .widget { grid-column: span 6; }
         .grid.rows .widget.size-wide { grid-column: span 12; }
@@ -56,16 +58,19 @@
             background: var(--theme-surface, #1e293b);
             border-radius: var(--theme-radius, 16px);
             padding: 20px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
+            border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.1));
+            display: flex; flex-direction: column;
         }
+        .widget-body { display: flex; flex-direction: column; flex: 1; }
 
         .widget-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
         .widget-head h2 { font-size: 1.2rem; }
         .widget-controls { display: flex; gap: 4px; }
         .widget-controls button {
-            background: transparent; border: 1px solid rgba(255,255,255,0.2);
+            background: var(--theme-inset, transparent); border: 1px solid var(--theme-border, rgba(255,255,255,0.2));
             color: var(--theme-muted, #94a3b8); border-radius: 6px;
             cursor: pointer; padding: 2px 8px; font-size: 0.85rem;
+            min-width: 32px; min-height: 28px;
         }
         .widget-controls button:hover { color: var(--theme-text, #fff); border-color: var(--theme-accent, #3b82f6); }
 
@@ -77,28 +82,30 @@
 
         input, textarea, select {
             padding: 12px; border-radius: 8px;
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            background: rgba(0, 0, 0, 0.3); color: var(--theme-text, #fff); font-size: 1rem;
+            border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.2));
+            background: var(--theme-inset, rgba(0, 0, 0, 0.3)); color: var(--theme-text, #fff); font-size: 1rem;
         }
         input:focus, select:focus { outline: none; border-color: var(--theme-accent, #3b82f6); }
 
-        .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+        .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 12px; }
         .preset-option {
-            padding: 15px; background: rgba(255, 255, 255, 0.05); border-radius: 8px;
-            cursor: pointer;
+            padding: 12px; background: var(--theme-inset, rgba(255, 255, 255, 0.05));
+            border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.1)); border-radius: 8px;
+            cursor: pointer; font-size: 0.92rem; line-height: 1.35;
         }
-        .preset-option:hover { background: rgba(59, 130, 246, 0.2); }
+        .preset-option:hover { border-color: var(--theme-accent, #3b82f6); }
 
         .hardware-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-        .hardware-item { background: rgba(0, 0, 0, 0.2); padding: 10px; border-radius: 8px; }
+        .hardware-item { background: var(--theme-inset, rgba(0, 0, 0, 0.2)); border: 1px solid var(--theme-border, transparent); padding: 10px; border-radius: 8px; min-width: 0; }
         .hardware-label { font-size: 0.8rem; color: var(--theme-muted, #94a3b8); margin-bottom: 4px; }
-        .hardware-value { font-size: 1.2rem; font-weight: bold; }
+        .hardware-value { font-size: 1.1rem; font-weight: bold; overflow-wrap: anywhere; }
+        .stats-note { margin-top: 12px; font-size: 0.88rem; line-height: 1.45; }
 
         /* Games row: big launch tiles. */
         .games-row { display: flex; gap: var(--theme-gap, 16px); flex-wrap: wrap; }
         .game-tile {
             flex: 1 1 160px; max-width: 220px; min-height: 120px;
-            background: rgba(0, 0, 0, 0.25); border: 2px solid transparent;
+            background: var(--theme-inset, rgba(0, 0, 0, 0.25)); border: 2px solid var(--theme-border, transparent);
             border-radius: var(--theme-radius, 16px); padding: 16px;
             cursor: pointer; display: flex; flex-direction: column;
             justify-content: space-between; text-align: left; color: var(--theme-text, #fff);
@@ -108,16 +115,25 @@
         .game-tile .game-source { font-size: 0.8rem; color: var(--theme-muted, #94a3b8); }
         .games-empty { color: var(--theme-muted, #94a3b8); }
 
-        .message-container { max-height: 300px; overflow-y: auto; margin-bottom: 20px; padding: 10px; }
-        .message { padding: 10px 15px; border-radius: 12px; margin-bottom: 10px; max-width: 85%; }
-        .message.user { background: rgba(59, 130, 246, 0.2); margin-left: auto; }
-        .message.ai { background: rgba(255, 255, 255, 0.1); }
-        .chat-input { display: flex; gap: 10px; }
-        .chat-input input { flex: 1; }
+        .message-container { max-height: 300px; overflow-y: auto; margin-bottom: 16px; padding: 4px; flex: 1; }
+        .message { padding: 10px 15px; border-radius: 12px; margin-bottom: 10px; max-width: 85%; line-height: 1.45; }
+        .message.user { background: color-mix(in srgb, var(--theme-accent, #3b82f6) 22%, var(--theme-surface, #1e293b)); border: 1px solid var(--theme-border, transparent); margin-left: auto; }
+        .message.ai { background: var(--theme-inset, rgba(255, 255, 255, 0.1)); border: 1px solid var(--theme-border, transparent); }
+        .chat-input { display: flex; gap: 10px; margin-top: auto; }
+        .chat-input input { flex: 1; min-width: 0; }
 
         .clock-big { font-size: 2.2rem; font-weight: bold; }
         .muted { color: var(--theme-muted, #94a3b8); }
         .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: var(--theme-gap, 16px); }
+        #addWidgetSelect { min-width: 190px; }
+        @media (max-width: 560px) {
+            .dashboard { padding: 12px; }
+            .header, .widget { padding: 16px; }
+            h1 { font-size: 1.5rem; }
+            .widget-controls button { min-width: 40px; min-height: 40px; font-size: 1rem; }
+            .chat-input .btn { padding: 12px 16px; }
+            #addWidgetSelect { min-width: 0; flex: 1; }
+        }
     </style>
 </head>
 <body>
@@ -129,7 +145,7 @@
                 <p class="muted">Your computer, your way — move things around, pick a theme, or just ask the AI.</p>
             </div>
             <div class="header-controls">
-                <div class="status-indicator"><div class="status-dot"></div><span>Online</span></div>
+                <div class="status-indicator"><div class="status-dot offline" id="aiStatusDot"></div><span id="aiStatusLabel">Checking AI…</span></div>
                 <select id="themeSelect" title="Theme"></select>
                 <button class="btn" id="resetBtn" title="Reset to the default look and layout">Reset look</button>
             </div>
@@ -201,8 +217,14 @@
             renderWidgets();
             const select = document.getElementById('addWidgetSelect');
             select.innerHTML = '';
-            Object.values(widgetDefs).forEach((w) => {
-                if (layout.widgets.some((x) => x.id === w.id)) return;
+            const missing = Object.values(widgetDefs).filter((w) => !layout.widgets.some((x) => x.id === w.id));
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.disabled = true;
+            placeholder.selected = true;
+            placeholder.textContent = missing.length ? 'Choose a widget…' : 'All widgets added';
+            select.appendChild(placeholder);
+            missing.forEach((w) => {
                 const opt = document.createElement('option');
                 opt.value = w.id;
                 opt.textContent = w.name;
@@ -334,17 +356,18 @@
                             <div class="message ai">Hello! Tell me how you want your computer to look — try “make it dark” or “put my games on the front screen”.</div>
                         </div>
                         <div class="chat-input">
-                            <input type="text" id="userInput" placeholder="e.g. Make it minimal, big tiles, no clutter...">
+                            <input type="text" id="userInput" placeholder="Try “make it dark”…">
                             <button class="btn" id="sendBtn">Send</button>
                         </div>`);
                 case 'stats':
                     return widgetCard(id, 'System Stats', `
                         <div class="hardware-grid">
-                            <div class="hardware-item"><div class="hardware-label">CPU Score</div><div class="hardware-value" id="cpuScore">-</div></div>
+                            <div class="hardware-item"><div class="hardware-label">Hardware score</div><div class="hardware-value" id="cpuScore">-</div></div>
                             <div class="hardware-item"><div class="hardware-label">RAM</div><div class="hardware-value" id="ram">- GB</div></div>
-                            <div class="hardware-item"><div class="hardware-label">Model</div><div class="hardware-value" id="modelScore">-</div></div>
-                            <div class="hardware-item"><div class="hardware-label">AI Ready</div><div class="hardware-value" id="aiReady">-</div></div>
-                        </div>`);
+                            <div class="hardware-item"><div class="hardware-label">Model</div><div class="hardware-value" id="modelScore">Checking…</div></div>
+                            <div class="hardware-item"><div class="hardware-label">AI backend</div><div class="hardware-value" id="aiReady">Checking…</div></div>
+                        </div>
+                        <p class="muted stats-note" id="statsNote"></p>`);
                 case 'apps':
                     return widgetCard(id, 'Apps & Presets', `<p class="muted">Click a preset to instantly customize your computer</p><div class="preset-grid" id="presetGrid"></div>`);
                 case 'wifi':
@@ -372,17 +395,42 @@
         }
 
         async function loadHardwareInfo() {
-            try {
-                const data = await api('/hardware');
-                const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-                set('cpuScore', data.hardware.score);
-                set('ram', data.hardware.ram);
-                const score = data.hardware.score;
-                set('modelScore', score >= 100 ? '70B (Large)' : score >= 70 ? '8B (Medium)' : score >= 40 ? '1B (Small)' : '500MB (Tiny)');
-                set('aiReady', score >= 40 ? '✅ Good' : '⚠️ Limited');
-            } catch (e) {
-                const el = document.getElementById('aiReady');
-                if (el) el.textContent = '❌ Offline';
+            const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+            const [hw, ai] = await Promise.allSettled([api('/hardware'), api('/ai/status')]);
+
+            let suggested = null;
+            if (hw.status === 'fulfilled') {
+                const { score, ram } = hw.value.hardware;
+                set('cpuScore', score);
+                set('ram', `${ram} GB`);
+                suggested = score >= 100 ? '70B (Large)' : score >= 70 ? '8B (Medium)' : score >= 40 ? '1B (Small)' : '500MB (Tiny)';
+            }
+
+            const dot = document.getElementById('aiStatusDot');
+            const label = document.getElementById('aiStatusLabel');
+            if (ai.status === 'fulfilled') {
+                const { backend, model, cloudModel, cloudProvider } = ai.value;
+                const modelName = backend === 'cloud' ? (cloudModel || model) : model;
+                if (backend === 'mock') {
+                    // Honest demo state: no real model is answering yet.
+                    set('modelScore', modelName ? `${modelName} (mock)` : 'None connected');
+                    set('aiReady', 'Demo (mock)');
+                    if (dot) dot.className = 'status-dot mock';
+                    if (label) label.textContent = 'Demo AI (mock)';
+                    set('statsNote', `No real model connected yet — start Ollama or add a cloud key for real answers.${suggested ? ` This PC could run about a ${suggested} model.` : ''} Hardware score combines CPU, RAM and GPU.`);
+                } else {
+                    set('modelScore', modelName || 'Unknown');
+                    set('aiReady', backend === 'cloud' ? `Cloud${cloudProvider ? ` (${cloudProvider})` : ''}` : 'Local (Ollama)');
+                    if (dot) dot.className = 'status-dot';
+                    if (label) label.textContent = backend === 'cloud' ? 'Cloud AI online' : 'Local AI online';
+                    set('statsNote', 'Hardware score combines CPU, RAM and GPU.');
+                }
+            } else {
+                set('modelScore', 'Unknown');
+                set('aiReady', 'Offline');
+                if (dot) dot.className = 'status-dot offline';
+                if (label) label.textContent = 'AI offline';
+                set('statsNote', 'Could not reach the AI status endpoint. Hardware score combines CPU, RAM and GPU.');
             }
         }
 

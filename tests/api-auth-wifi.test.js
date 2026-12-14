@@ -58,6 +58,16 @@ describe('Dashboard startup regression', () => {
     for (const id of ['games', 'clock', 'chat', 'stats', 'apps', 'wifi', 'music']) {
       assert.match(html, new RegExp(`\\{ id: '${id}', size: '[a-z]+' \\}`));
     }
+    // Visual-fix regressions (2026-12-14 screenshots): widgets must
+    // not stretch to the tallest card in their row, status labels
+    // must reflect the real backend (mock is labelled demo, never
+    // "AI Ready"), and the add-widget select needs a placeholder.
+    assert.match(html, /align-items: start;/);
+    assert.doesNotMatch(html, /AI Ready/);
+    assert.match(html, /Demo AI \(mock\)/);
+    assert.match(html, /Choose a widget…/);
+    assert.match(html, /--theme-inset/);
+    assert.match(html, /--theme-border/);
   });
 });
 
