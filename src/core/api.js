@@ -10,7 +10,7 @@
 
 import express from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { configsDir, writeJsonAtomic } from './config-paths.js';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,8 @@ import { dirname, join } from 'node:path';
 import { personalize, PRESETS } from '../personalization/personalizer.js';
 import { hardwareInfo } from '../hardware/detector.js';
 import { PROVIDERS } from '../security/key-manager.js';
-import { ThemeManager, themeToCssVars } from '../ui/themes.js';
+import { ThemeManager, themeContrastWarnings, themeToCssVars } from '../ui/themes.js';
+import { WallpaperManager } from '../ui/wallpaper.js';
 import { LayoutManager, WIDGETS } from '../ui/layout.js';
 import { parseRestyle, applyRestyle } from '../ui/restyle.js';
 import { parsePanelRequest, buildPanelFromRequest } from '../ui/panel-intent.js';
@@ -204,7 +205,13 @@ export function initAPI(app, systemState) {
     return next();
   });
 
-  app.use(express.json({ limit: '256kb' }));
+  const jsonBody = express.json({ limit: '256kb' });
+  app.use((req, res, next) => {
+    // The wallpaper upload route parses its own, larger body (see
+    // POST /api/wallpaper); every other route keeps the small cap.
+    if (req.method === 'POST' && req.path === '/api/wallpaper') return next();
+    return jsonBody(req, res, next);
+  });
   // Body-parser failures (malformed JSON, oversized payload) must be
   // clean JSON errors — never Express's HTML stack-trace page, which
   // leaks local file paths.
@@ -223,6 +230,8 @@ export function initAPI(app, systemState) {
   const layoutManager = systemState.layoutManager || (systemState.layoutManager = new LayoutManager());
   const panelManager = systemState.panelManager || (systemState.panelManager = new PanelManager());
   const performanceManager = systemState.performanceManager || (systemState.performanceManager = new PerformanceManager());
+  const wallpaperManager = systemState.wallpaperManager ||
+    (systemState.wallpaperManager = new WallpaperManager({ baseDir: themeManager.baseDir }));
 
   // Bootstrap (open API before first key) must happen only once,
   // ever: deleting the last key or restarting must not reopen it.
@@ -374,8 +383,12 @@ export function initAPI(app, systemState) {
   //   /api/keys, /api/providers (already authenticated)
   // Stay open (needed to render the dashboard before unlock, and
   // reveal nothing beyond the look/settings names):
-  //   / + static UI files, /api/themes, /api/themes/:id/export,
-  //   /api/layout, /api/presets, /api/performance
+  //   / + static UI files, /api/themes, /api/themes/:id,
+  //   /api/themes/:id/export, /api/layout, /api/presets,
+  //   /api/performance, /api/wallpaper (metadata only, no path),
+  //   /api/wallpaper/image/:id (random unguessable id, like the
+  //   music stream — a CSS background cannot send an auth header;
+  //   uploading/deleting the wallpaper requires auth)
   // Stay open, stripped to the minimum:
   //   /api/health         status + timestamp only (no uptime)
   //   /api/ai/status      backend/model/provider names only — the
@@ -802,7 +815,10 @@ export function initAPI(app, systemState) {
           'reset': 'dashboard-reset-layout',
           'games-front': 'dashboard-games-first',
           'hide-widget': 'dashboard-hide-widget',
-          'show-widget': 'dashboard-show-widget'
+          'show-widget': 'dashboard-show-widget',
+          'customize-theme': 'dashboard-apply-theme',
+          'layout-settings': 'dashboard-apply-theme',
+          'widget-size': 'dashboard-games-first'
         }[restyle.action.type] || 'dashboard-apply-theme';
         const gate = commandService.dashboardGate(restyleCommandId, source);
         if (gate) {
@@ -1050,17 +1066,61 @@ export function initAPI(app, systemState) {
     const current = themeManager.getCurrentTheme();
     res.json({
       themes: themeManager.listThemes(),
-      current: { ...current, cssVars: themeToCssVars(current) }
+      current: {
+        ...current,
+        cssVars: themeToCssVars(current),
+        contrastWarnings: themeContrastWarnings(current)
+      }
     });
   });
 
-  // Export one theme as JSON — the shareable file.
+  // One theme in full (canonical fields + CSS vars + readability
+  // warnings) — what the customize editor loads to edit a theme.
+  app.get('/api/themes/:id', (req, res) => {
+    const theme = themeManager.getTheme(req.params.id);
+    if (!theme) return res.status(404).json({ error: `Unknown theme: ${req.params.id}` });
+    return res.json({
+      theme,
+      cssVars: themeToCssVars(theme),
+      contrastWarnings: themeContrastWarnings(theme),
+      builtin: themeManager.listThemes().some((t) => t.id === theme.id && t.builtin),
+      current: theme.id === themeManager.getCurrentTheme().id
+    });
+  });
+
+  // Export one theme as JSON — the shareable file. The body stays a
+  // plain theme (so it re-imports as-is); when the wallpaper image
+  // had to be left out, that is said in a header instead.
   app.get('/api/themes/:id/export', (req, res) => {
     try {
-      const theme = themeManager.exportTheme(req.params.id);
+      const { theme, warnings } = themeManager.exportThemeWithNotes(req.params.id);
+      if (warnings.length) res.setHeader('X-AI-OS-Warning', warnings.join(' '));
       res.json(theme);
     } catch (error) {
       res.status(404).json({ error: error.message });
+    }
+  });
+
+  // Create or update a user theme (the editor's save). Same strict
+  // validation + canonical storage as import; unknown fields,
+  // backgroundImage, and any customCss are stripped, never stored.
+  app.post('/api/themes', validateApiKey, (req, res) => {
+    const theme = req.body?.theme || req.body;
+    try {
+      const saved = themeManager.importTheme(theme);
+      const warnings = [];
+      if (theme?.background?.type === 'image') {
+        warnings.push('The wallpaper image itself is stored only on this PC and is not part of the theme.');
+      }
+      res.json({
+        message: `Theme '${saved.name}' saved`,
+        theme: saved,
+        cssVars: themeToCssVars(saved),
+        contrastWarnings: themeContrastWarnings(saved),
+        warnings
+      });
+    } catch (error) {
+      res.status(400).json({ error: error.message, details: error.details || undefined });
     }
   });
 
@@ -1072,6 +1132,39 @@ export function initAPI(app, systemState) {
       res.json({ message: `Theme '${imported.name}' imported`, theme: { id: imported.id, name: imported.name } });
     } catch (error) {
       res.status(400).json({ error: error.message });
+    }
+  });
+
+  // Duplicate any theme (built-in or user) into a new user theme.
+  app.post('/api/themes/:id/duplicate', validateApiKey, (req, res) => {
+    const newId = req.body?.id || req.body?.newId;
+    const newName = req.body?.name || req.body?.newName;
+    if (typeof newId !== 'string' || !newId) {
+      return res.status(400).json({ error: 'id for the new theme is required' });
+    }
+    try {
+      const copy = themeManager.duplicateTheme(req.params.id, newId, newName);
+      return res.json({ message: `Theme '${copy.name}' created`, theme: copy });
+    } catch (error) {
+      const status = /^Unknown theme/.test(error.message) ? 404 : 400;
+      return res.status(status).json({ error: error.message, details: error.details || undefined });
+    }
+  });
+
+  // Delete a user theme. Built-ins cannot be deleted; deleting the
+  // theme in use falls back to the default look.
+  app.delete('/api/themes/:id', validateApiKey, (req, res) => {
+    try {
+      const result = themeManager.deleteTheme(req.params.id);
+      const current = themeManager.getCurrentTheme();
+      res.json({
+        message: 'Theme deleted',
+        ...result,
+        current: { ...current, cssVars: themeToCssVars(current) }
+      });
+    } catch (error) {
+      const status = /^Unknown theme/.test(error.message) ? 404 : 400;
+      res.status(status).json({ error: error.message });
     }
   });
 
@@ -1114,6 +1207,58 @@ export function initAPI(app, systemState) {
       layout = layoutManager.save({ ...layout, widgets: [...layout.widgets, ...panelWidgets] });
     }
     res.json({ message: 'Layout reset to default (your panels stayed)', layout });
+  });
+
+  // ---- Wallpaper: one local background image ----
+  // Metadata + image reads stay open so the dashboard can render its
+  // background before unlock (image id is random/unguessable, like
+  // the music stream capability); upload/delete require auth. The
+  // image is never part of a theme export.
+
+  app.get('/api/wallpaper', (req, res) => {
+    res.json({ wallpaper: wallpaperManager.getMetadata() });
+  });
+
+  app.get('/api/wallpaper/image/:id', (req, res) => {
+    const image = wallpaperManager.resolveImage(req.params.id);
+    if (!image) return res.status(404).json({ error: 'Unknown wallpaper' });
+    res.setHeader('Content-Type', image.mime);
+    res.setHeader('Content-Length', String(image.bytes));
+    // The id changes on every upload, so this URL's bytes never do.
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (req.method === 'HEAD') return res.end();
+    return createReadStream(image.path).pipe(res);
+  });
+
+  // Upload: JSON { imageBase64, mime? } — the dashboard downscales
+  // in the browser first; the server caps the decoded image at
+  // 5 MB and checks magic bytes (PNG/JPEG/WebP/GIF only, no SVG).
+  // This is the one route with a large body limit (~7 MB of base64
+  // for a 5 MB image); the global 256kb cap skips it.
+  const wallpaperJsonBody = express.json({ limit: '8mb' });
+  app.post('/api/wallpaper', (req, res, next) => {
+    wallpaperJsonBody(req, res, (err) => {
+      if (err) {
+        const status = err.type === 'entity.too.large' ? 413 : 400;
+        return res.status(status).json({
+          error: status === 413 ? 'Wallpaper upload too large' : 'Malformed JSON body'
+        });
+      }
+      return next();
+    });
+  }, validateApiKey, (req, res) => {
+    try {
+      const wallpaper = wallpaperManager.save(req.body || {});
+      res.json({ message: 'Wallpaper saved', wallpaper });
+    } catch (error) {
+      res.status(error.status || 400).json({ error: error.message });
+    }
+  });
+
+  app.delete('/api/wallpaper', validateApiKey, (req, res) => {
+    const removed = wallpaperManager.remove();
+    res.json({ message: removed ? 'Wallpaper removed' : 'No wallpaper was set', removed });
   });
 
   // Games actually installed on this machine (Steam + .desktop files).

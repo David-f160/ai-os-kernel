@@ -207,7 +207,8 @@ describe('dashboard accessibility + first-run copy', () => {
     assert.match(html, /class="skip-link" href="#widgetGrid"/);
     assert.match(html, /aria-label="Message the AI"/);
     assert.match(html, /aria-label="Paste one of your saved keys/);
-    assert.match(html, /aria-label="Move \$\{escapeHtml\(title\)\} up"/);
+    assert.match(html, /`Move \$\{shownTitle\} \$\{act\}`/); // named controls, title via textContent path
+    assert.match(html, /btn\.setAttribute\('aria-label', label\)/);
     assert.match(html, /aria-label="Launch \$\{escapeHtml\(g\.name\)\}/);
     assert.match(html, /role="log" aria-live="polite"/);
     assert.match(html, /textarea:focus-visible, a:focus-visible/);

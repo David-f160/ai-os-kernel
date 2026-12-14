@@ -41,6 +41,8 @@ AI is honestly labelled "Demo AI (mock)" — it never fakes being real.
 | Thing | Status |
 |---|---|
 | Dashboard: widgets, themes, masonry layout, custom panels | ✅ Works, screenshot-verified |
+| Customize: visual theme editor, wallpaper, presets, layout settings | ✅ Works — colors/fonts/spacing/radius/shadow/glow/opacity/animations, gradient/pattern/local-image backgrounds, rename widgets, columns, clock/date formats |
+| Custom CSS | ❌ Deliberately not shipped — imported themes must never carry executable CSS; the editor covers the look safely |
 | Games front screen (scan + launch by id) | ✅ Works |
 | API Keys vault + free-provider rotation | ✅ Works; real free key end-to-end is your first test |
 | Local AI via Ollama / cloud via your keys | ✅ Works; mock labelled when neither is set up |
@@ -462,10 +464,14 @@ You can tell the AI how you want the dashboard to look, and it applies that righ
 
 There is no fixed look. Everything on the dashboard is a **widget** — games, clock, AI chat, music, system stats, apps, WiFi — and you can add, move, resize, or remove any of them, right on the page or through the API. Your layout is saved to `configs/layout.json` and restored on boot.
 
-**Themes** are plain settings files (colors, font, spacing, tile shape) — no artwork, no logos — so a theme is a single shareable JSON file:
+**Visual Theme Editor** — click **🎨 Customize** (or Add a widget → Customize). No JSON needed: preset gallery (Minimal Dark, Light, Console, Neon, Cozy Warm, Forest, Ocean, Mono/Terminal, Pastel), live-preview color pickers (background/surface/accent/text/muted/border), system font stacks, text size, spacing/density, corner radius/tile shape, shadow, glow, widget transparency, animations on/off + speed, and backgrounds — solid, gradient, pattern, or **your own wallpaper image** (downscaled in the browser, stored only on this PC in `configs/wallpaper/`, blur/dim controls, never embedded in exported themes). Contrast warnings appear below 4.5:1 but never block your own look. Save/duplicate/delete/export/import named themes.
+
+**Layout freedom** — in the same widget: column count (Auto/2–6), show/hide widget headers and controls (the toolbar Customize button is always your way back), dashboard title and greeting, 12/24-hour clock, date format, rename any widget, and widget sizes small→medium→large→xlarge→wide. Existing saved layouts keep working and gain defaults automatically.
+
+**Themes** are plain settings files (colors, font, spacing, tile shape, background) — no artwork, no logos — so a theme is a single shareable JSON file:
 
 ```bash
-# List themes (built-ins: minimal-dark, light, console)
+# List themes (built-ins: minimal-dark, light, console, neon, cozy-warm, forest, ocean, mono-terminal, pastel)
 curl http://localhost:3000/api/themes
 
 # Apply one live — no restart
@@ -480,7 +486,7 @@ curl -X POST http://localhost:3000/api/themes/import \
   -d '{"theme": { ... }, "apiKey": "your-api-key"}'
 ```
 
-Make your own theme by copying an exported JSON file, changing the colors, and importing it — user themes live in `configs/themes/` and are never committed. `POST /api/layout/reset` restores the shipped default look and layout.
+Make your own theme in the editor, or by copying an exported JSON file, changing the colors, and importing it — user themes live in `configs/themes/` and are never committed. Every value is validated/clamped server-side; unknown fields (including any custom CSS) are stripped on import, so a shared theme can never inject code. That is also why there is no custom-CSS box: safely sanitizing arbitrary CSS from imported files is not something we can promise, and the editor covers colors/fonts/spacing/shape/background/opacity/animation without it. `POST /api/layout/reset` restores the shipped default look and layout.
 
 **Ask the AI to restyle it** — just say it in chat (works offline, no cloud call, the parser runs locally):
 
@@ -490,7 +496,7 @@ curl -X POST http://localhost:3000/api/chat \
   -d '{"message": "make it dark", "apiKey": "your-api-key"}'
 ```
 
-Understood phrases include: "make it dark", "make it light", "make it minimal" / "no clutter", "put my games on the front screen", "hide/show the games", "make it look like a console", and "reset the layout". The reply says what changed. Anything else is treated as a normal chat message.
+Understood phrases include: "make it dark", "make it light", "make it minimal" / "no clutter", "make it purple with big rounded tiles", "cozy warm theme", "neon", "forest", "minimal no animations", "games huge", "bigger text", "compact", "transparent widgets", "hide the headers", "put my games on the front screen", "hide/show the games", "make it look like a console", and "reset the layout". Questions, negations, quotes, and reported speech ("my friend told me to make it purple") stay normal chat. The reply says what changed. Anything else is treated as a normal chat message.
 
 **Games on the front screen:** the games widget scans for games actually installed on the machine — Steam libraries (`steamapps/common`) and Linux `.desktop` files in the Game category — and turns each one into a launchable tile (`GET /api/games`, `POST /api/games/launch`). If nothing is found it says so honestly instead of showing fake games. Launching only ever runs a path found by the scan itself, never a path from a request, and always without a shell. On Windows, games come from Steam only (Start Menu shortcuts are not parsed).
 

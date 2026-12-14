@@ -16,6 +16,9 @@ configs/.master.key
 # paths); the shipped built-in themes live in code, not here.
 configs/layout.json
 configs/themes/
+# The user's wallpaper image + metadata (local only, never in a theme export).
+configs/wallpaper/
+configs/wallpaper.json
 # Custom panels the AI made for the user (user data, not code).
 configs/panels/
 configs/performance.json

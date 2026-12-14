@@ -294,6 +294,75 @@
         .keys-help a { text-decoration: underline; text-underline-offset: 2px; }
         .skip-link { position: absolute; left: -9999px; top: 0; padding: 10px 16px; background: var(--theme-surface, #1e293b); color: var(--theme-text, #fff); z-index: 10; }
         .skip-link:focus-visible { left: 8px; top: 8px; }
+
+        /* --- Customize: background layer, theme vars, layout freedom --- */
+        html { font-size: calc(16px * var(--theme-font-scale, 1)); }
+        #bgLayer, #bgDim { position: fixed; inset: 0; pointer-events: none; }
+        #bgLayer { z-index: 0; background-size: cover; background-position: center; background-repeat: no-repeat; }
+        #bgDim { z-index: 0; background: #000; opacity: 0; }
+        .dashboard { position: relative; z-index: 1; }
+        .header, .widget {
+            background: color-mix(in srgb, var(--theme-surface, #1e293b) calc(var(--theme-widget-opacity, 1) * 100%), transparent);
+            box-shadow: 0 calc(var(--theme-shadow, 0) * 18px) calc(var(--theme-shadow, 0) * 36px) rgba(0,0,0,0.35),
+                        0 0 calc(var(--theme-glow, 0) * 28px) color-mix(in srgb, var(--theme-accent, #3b82f6) 55%, transparent);
+            transition: background-color calc(0.25s / var(--theme-animation-speed, 1)), border-color calc(0.25s / var(--theme-animation-speed, 1));
+        }
+        .btn, .game-tile, .preset-option { transition: opacity calc(0.2s / var(--theme-animation-speed, 1)), transform calc(0.2s / var(--theme-animation-speed, 1)), border-color calc(0.2s / var(--theme-animation-speed, 1)); }
+        .status-dot { animation-duration: calc(2s / var(--theme-animation-speed, 1)); }
+        body.no-animations *, body.no-animations *::before, body.no-animations *::after { animation: none !important; transition: none !important; }
+        body[data-density="compact"] .widget, body[data-density="compact"] .header { padding: 12px; }
+        body[data-density="spacious"] .widget, body[data-density="spacious"] .header { padding: 28px; }
+        body.hide-widget-headers .widget-head { display: none; }
+        body.hide-widget-controls .widget-controls { display: none; }
+        .grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .grid.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        .grid.cols-2 .widget.size-large, .grid.cols-3 .widget.size-large, .grid.cols-4 .widget.size-large,
+        .grid.cols-5 .widget.size-large, .grid.cols-6 .widget.size-large { grid-column: span 2; }
+        .widget.size-xlarge { grid-column: 1 / -1; }
+        .grid.rows .widget.size-xlarge { grid-column: span 12; }
+        @media (max-width: 700px) {
+            .grid, .grid.rows, .grid.cols-2, .grid.cols-3, .grid.cols-4, .grid.cols-5, .grid.cols-6 { grid-template-columns: minmax(0, 1fr); }
+            .grid .widget { grid-column: 1 / -1 !important; }
+        }
+
+        /* Customize / Theme Editor widget */
+        .customize-help { color: var(--theme-muted, #94a3b8); font-size: 0.92rem; line-height: 1.55; margin-bottom: 12px; }
+        .customize-section { margin-top: 18px; }
+        .customize-section > h3 { font-size: 1rem; margin-bottom: 10px; }
+        .customize-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+        .customize-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--theme-muted, #94a3b8); min-width: 0; }
+        .customize-field input, .customize-field select { width: 100%; min-width: 0; padding: 10px; min-height: 44px; }
+        .customize-field input[type="color"] { padding: 4px; cursor: pointer; }
+        .customize-field input[type="range"] { padding: 0; accent-color: var(--theme-accent, #3b82f6); }
+        .customize-field .customize-value { color: var(--theme-text, #fff); font-weight: 600; }
+        .customize-wide { grid-column: 1 / -1; }
+        .customize-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: 44px; color: var(--theme-text, #fff); font-size: 0.95rem; }
+        .customize-check input[type="checkbox"] { width: 24px; height: 24px; accent-color: var(--theme-accent, #3b82f6); flex: none; }
+        .customize-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+        .customize-actions .btn { min-height: 44px; }
+        .customize-status { margin-top: 10px; font-size: 0.92rem; line-height: 1.5; min-height: 1.2em; overflow-wrap: anywhere; }
+        .customize-status.error { color: var(--theme-error, #f87171); }
+        .customize-status.ok { color: var(--theme-ok, #34d399); }
+        .customize-contrast { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--theme-border, transparent); font-size: 0.9rem; line-height: 1.5; }
+        .customize-contrast.warn { border-color: var(--theme-error, #f87171); }
+        .customize-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 10px; }
+        .customize-preset {
+            display: flex; flex-direction: column; gap: 8px; align-items: stretch; text-align: left;
+            padding: 12px; min-height: 72px; cursor: pointer; font: inherit; color: var(--theme-text, #fff);
+            background: var(--theme-inset, rgba(0,0,0,0.2)); border: 1px solid var(--theme-border, transparent);
+            border-radius: var(--theme-radius, 16px);
+        }
+        .customize-preset:hover, .customize-preset.current { border-color: var(--theme-accent, #3b82f6); }
+        .customize-preset-name { font-weight: 600; overflow-wrap: anywhere; }
+        .customize-swatches { display: flex; gap: 4px; }
+        .customize-swatch { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--theme-border, rgba(255,255,255,0.25)); flex: none; }
+        .customize-wallpaper-preview { width: 100%; max-height: 180px; object-fit: cover; border-radius: var(--theme-radius, 16px); border: 1px solid var(--theme-border, transparent); display: block; }
+        .customize-actions label:has(+ .customize-import-input:focus-visible) { outline: 2px solid var(--theme-accent, #3b82f6); outline-offset: 2px; }
+        .customize-note { color: var(--theme-muted, #94a3b8); font-size: 0.88rem; line-height: 1.5; margin-top: 8px; }
+        @media (max-width: 560px) { .customize-grid { grid-template-columns: minmax(0, 1fr); } .customize-actions .btn { flex: 1 1 140px; } }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation: none !important; transition: none !important; }
             .game-tile:hover { transform: none; }
@@ -301,13 +370,15 @@
     </style>
 </head>
 <body>
+    <div id="bgLayer" aria-hidden="true"></div>
+    <div id="bgDim" aria-hidden="true"></div>
     <div class="dashboard">
         <a class="skip-link" href="#widgetGrid">Skip to widgets</a>
         <header class="header">
             <div>
                 <div class="project-kicker">AI OS Workspace</div>
-                <h1>AI OS Dashboard</h1>
-                <p class="muted">Your computer, your way — move things around, pick a theme, or just ask the AI.</p>
+                <h1 id="dashboardTitle">AI OS Dashboard</h1>
+                <p class="muted" id="dashboardGreeting">Your computer, your way — move things around, pick a theme, or just ask the AI.</p>
             </div>
             <div class="header-controls">
                 <div class="status-indicator" role="status" aria-live="polite"><div class="status-dot offline" id="aiStatusDot" aria-hidden="true"></div><span id="aiStatusLabel">Checking AI…</span></div>
@@ -320,6 +391,7 @@
             <label class="muted" for="addWidgetSelect">Add a widget:</label>
             <select id="addWidgetSelect"></select>
             <button class="btn" id="addWidgetBtn">Add</button>
+            <button class="btn" id="customizeBtn" type="button">🎨 Customize</button>
             <span class="muted">Tip: try asking the chat “make it dark” or “put my games on the front screen” — or “make me a panel with buttons for dark mode and games first”.</span>
         </div>
 
@@ -378,44 +450,55 @@
             const hdrs = { ...(options.headers || {}), ...(auth ? { 'x-api-key': auth } : {}) };
             return fetch(`${BASE_URL}${path}`, { ...options, headers: hdrs }).then(async (r) => {
                 const data = await r.json().catch(() => ({}));
-                if (!r.ok) throw new Error(data.error || `Request failed: ${r.status}`);
+                if (!r.ok) {
+                    const err = new Error(data.error || `Request failed: ${r.status}`);
+                    err.status = r.status;
+                    throw err;
+                }
                 return data;
             });
         }
 
-        function applyThemeCss(theme) {
-            const vars = theme.cssVars || {};
-            for (const [key, value] of Object.entries(vars)) {
-                document.documentElement.style.setProperty(key, value);
-            }
-            document.getElementById('widgetGrid').classList.toggle('rows', theme.layout === 'rows');
-        }
-
         async function loadThemes() {
             const data = await api('/themes');
-            applyThemeCss(data.current);
+            themesList = Array.isArray(data.themes) ? data.themes : [];
+            let current = data.current;
+            if (typeof current === 'string') {
+                current = themesList.find((t) => t.id === current) || { id: current };
+            }
+            if (current && !current.colors) {
+                const full = await api(`/themes/${encodeURIComponent(current.id)}`).catch(() => null);
+                if (full) current = { ...current, ...(full.theme || full) };
+            }
+            currentTheme = normalizeTheme(current || themesList.find((t) => t.current) || {});
+            // The header select lists every theme the API returns, so
+            // new built-in presets appear automatically.
             const select = document.getElementById('themeSelect');
-            select.innerHTML = '';
-            data.themes.forEach((t) => {
+            select.textContent = '';
+            themesList.forEach((t) => {
                 const opt = document.createElement('option');
                 opt.value = t.id;
-                opt.textContent = t.name + (t.current ? ' ✓' : '');
-                if (t.current) opt.selected = true;
+                opt.textContent = t.name + (t.current || t.id === currentTheme.id ? ' \u2713' : '');
+                if (t.current || t.id === currentTheme.id) opt.selected = true;
                 select.appendChild(opt);
             });
-            select.onchange = async () => {
-                try {
-                    await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId: select.value, apiKey: API_KEY }) });
-                } catch (e) { alert(`Could not apply theme: ${e.message}`); }
-                await refresh();
-            };
+            select.onchange = () => void applyThemeById(select.value);
+            if (!customizeDirty) {
+                customizeDraft = cloneJson(currentTheme);
+                applyThemeObject(currentTheme, data.cssVars || current?.cssVars, false);
+            }
+            renderCustomizeGallery();
         }
 
         async function loadLayout() {
             const data = await api('/layout');
             layout = data.layout;
-            widgetDefs = data.widgets;
+            widgetDefs = data.widgets || {};
+            if (!widgetDefs.customize) {
+                widgetDefs.customize = { id: 'customize', name: 'Customize / Theme Editor', defaultSize: 'large' };
+            }
             renderWidgets();
+            applyLayoutSettings(layoutSettings());
             const select = document.getElementById('addWidgetSelect');
             select.innerHTML = '';
             const missing = Object.values(widgetDefs).filter((w) => !layout.widgets.some((x) => x.id === w.id));
@@ -460,20 +543,34 @@
             div.className = 'widget';
             div.dataset.widgetId = id;
             const size = (layout.widgets.find((w) => w.id === id) || {}).size || 'medium';
-            div.classList.add(`size-${['small','medium','large','wide'].includes(size) ? size : 'medium'}`);
-            div.innerHTML = `
-                <div class="widget-head"><h2>${escapeHtml(title)}</h2>
-                    <div class="widget-controls">
-                        <button data-act="up" title="Move ${escapeHtml(title)} up" aria-label="Move ${escapeHtml(title)} up">↑</button>
-                        <button data-act="down" title="Move ${escapeHtml(title)} down" aria-label="Move ${escapeHtml(title)} down">↓</button>
-                        <button data-act="size" title="Change ${escapeHtml(title)} size" aria-label="Change ${escapeHtml(title)} size">⤢</button>
-                        <button data-act="remove" title="Remove ${escapeHtml(title)} widget" aria-label="Remove ${escapeHtml(title)} widget">✕</button>
-                    </div>
-                </div>
-                <div class="widget-body">${innerHtml}</div>`;
-            div.querySelectorAll('[data-act]').forEach((btn) => {
-                btn.addEventListener('click', () => widgetAction(id, btn.dataset.act));
-            });
+            div.classList.add(`size-${['small','medium','large','xlarge','wide'].includes(size) ? size : 'medium'}`);
+            const shownTitle = displayWidgetTitle(id, title);
+            const head = document.createElement('div');
+            head.className = 'widget-head';
+            const heading = document.createElement('h2');
+            heading.textContent = shownTitle;
+            const controls = document.createElement('div');
+            controls.className = 'widget-controls';
+            for (const [act, glyph, verb] of [['up', '\u2191', 'Move'], ['down', '\u2193', 'Move'], ['size', '\u2922', 'Change'], ['remove', '\u2715', 'Remove']]) {
+                const btn = document.createElement('button');
+                btn.dataset.act = act;
+                btn.textContent = glyph;
+                const label = act === 'size' ? `Change ${shownTitle} size`
+                    : act === 'remove' ? `Remove ${shownTitle} widget`
+                    : `Move ${shownTitle} ${act}`;
+                btn.title = label;
+                btn.setAttribute('aria-label', label);
+                btn.addEventListener('click', () => widgetAction(id, act));
+                controls.appendChild(btn);
+            }
+            head.append(heading, controls);
+            const bodyEl = document.createElement('div');
+            bodyEl.className = 'widget-body';
+            // innerHtml is only ever this file's own static widget
+            // templates (user strings inside them are escapeHtml'd
+            // or set via textContent after construction).
+            bodyEl.innerHTML = innerHtml;
+            div.append(head, bodyEl);
             return div;
         }
 
@@ -497,14 +594,14 @@
             } else if (act === 'remove') {
                 widgets.splice(idx, 1);
             } else if (act === 'size') {
-                const sizes = ['small', 'medium', 'large', 'wide'];
+                const sizes = ['small', 'medium', 'large', 'xlarge', 'wide'];
                 const next = sizes[(sizes.indexOf(widgets[idx].size) + 1) % sizes.length];
                 widgets[idx] = { ...widgets[idx], size: next };
             } else {
                 return;
             }
             try {
-                await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+                await saveLayout(widgets);
             } catch (e) { alert(e.message); }
             await refresh();
         }
@@ -786,10 +883,1036 @@
                     wirePermissionsWidget(card);
                     return card;
                 }
+                case 'customize':
+                    return buildCustomizeWidget(id);
                 default:
                     return widgetCard(id, widgetDefs[id]?.name || id, `<p class="muted">Unknown widget.</p>`);
             }
         }
+
+
+        // --- Customize widget: theme editor, wallpaper, layout ----
+        // Everything user-supplied (theme names, titles, greetings,
+        // imported JSON) is rendered with textContent / DOM nodes
+        // only. There is deliberately no custom-CSS field: a theme
+        // is bounded data the server validates, never code.
+        let themesList = [];
+        let currentTheme = null;
+        let wallpaperMeta = null;
+        let customizeDraft = null;
+        let customizeDirty = false;
+        let layoutDraftSettings = null;
+        const BUILTIN_THEME_IDS = new Set(['minimal-dark', 'light', 'console', 'neon', 'cozy-warm', 'forest', 'ocean', 'mono-terminal', 'pastel']);
+        const FONT_STACKS = {
+            system: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+            rounded: "'Segoe UI Rounded', 'Hiragino Maru Gothic ProN', Quicksand, system-ui, sans-serif",
+            serif: "Georgia, 'Times New Roman', Times, serif",
+            mono: "ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace",
+            condensed: "'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue Condensed', sans-serif",
+            humanist: "'Segoe UI', Frutiger, 'Trebuchet MS', Verdana, sans-serif"
+        };
+        const DEFAULT_DASHBOARD_TITLE = 'AI OS Dashboard';
+        const DEFAULT_DASHBOARD_GREETING = 'Your computer, your way — move things around, pick a theme, or just ask the AI.';
+
+        function cloneJson(value) { return value == null ? value : JSON.parse(JSON.stringify(value)); }
+        function isHexColor(value) { return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value); }
+        function normHex(value, fallback) { return isHexColor(value) ? value.toLowerCase() : fallback; }
+        function mixHex(a, b, weightB) {
+            const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+            const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+            return `#${pa.map((v, i) => Math.round(v + (pb[i] - v) * weightB).toString(16).padStart(2, '0')).join('')}`;
+        }
+        function relativeLuminance(hex) {
+            const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+                .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+        }
+        function contrastRatio(a, b) {
+            const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+            return (hi + 0.05) / (lo + 0.05);
+        }
+        function slugifyThemeName(name) {
+            const slug = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+            return slug || 'my-theme';
+        }
+        function clampNumber(value, min, max, fallback) {
+            const n = Number(value);
+            return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+        }
+        function normUnit(value, fallback) {
+            // Opacity/shadow/glow/dim are 0-1 in the contract; accept
+            // a 0-100 percent defensively without corrupting 0-1.
+            const n = Number(value);
+            if (!Number.isFinite(n)) return fallback;
+            return clampNumber(n > 1 ? n / 100 : n, 0, 1, fallback);
+        }
+        function inferFontStack(theme) {
+            if (theme && Object.hasOwn(FONT_STACKS, theme.fontStack)) return theme.fontStack;
+            const font = String(theme?.font || '').toLowerCase();
+            if (font.includes('mono') || font.includes('consolas')) return 'mono';
+            if (font.includes('georgia') || font.includes('serif')) return 'serif';
+            if (font.includes('narrow') || font.includes('condensed')) return 'condensed';
+            if (font.includes('rounded') || font.includes('quicksand')) return 'rounded';
+            return 'system';
+        }
+        // Fill every contract field with a sane default so older
+        // themes (colors/font/spacing only) edit cleanly too.
+        function normalizeTheme(theme) {
+            const t = cloneJson(theme) || {};
+            const c = t.colors || {};
+            const colors = {
+                background: normHex(c.background, '#0f172a'),
+                surface: normHex(c.surface, '#1e293b'),
+                text: normHex(c.text, '#f1f5f9'),
+                muted: normHex(c.muted, '#94a3b8'),
+                accent: normHex(c.accent, '#3b82f6')
+            };
+            colors.border = normHex(c.border, mixHex(colors.surface, colors.muted, 0.45));
+            const tileShape = ['rounded', 'square', 'pill'].includes(t.tileShape) ? t.tileShape : 'rounded';
+            const bg = (t.background && typeof t.background === 'object') ? t.background : {};
+            const fontStack = inferFontStack(t);
+            return {
+                ...t,
+                id: typeof t.id === 'string' ? t.id : 'my-theme',
+                name: typeof t.name === 'string' && t.name.trim() ? t.name : 'My theme',
+                description: typeof t.description === 'string' ? t.description : '',
+                colors,
+                fontStack,
+                font: FONT_STACKS[fontStack],
+                fontScale: clampNumber(t.fontScale, 0.85, 1.3, 1),
+                spacing: clampNumber(t.spacing, 0, 48, 16),
+                density: ['compact', 'comfortable', 'spacious'].includes(t.density) ? t.density : 'comfortable',
+                cornerRadius: clampNumber(t.cornerRadius, 0, 40, tileShape === 'square' ? 4 : tileShape === 'pill' ? 32 : 16),
+                tileShape,
+                shadow: normUnit(t.shadow, 0),
+                glow: normUnit(t.glow, 0),
+                animations: t.animations !== false,
+                animationSpeed: clampNumber(t.animationSpeed, 0.25, 3, 1),
+                widgetOpacity: normUnit(t.widgetOpacity, 1),
+                layout: t.layout === 'rows' ? 'rows' : 'grid',
+                background: {
+                    type: ['solid', 'gradient', 'pattern', 'image'].includes(bg.type) ? bg.type : 'solid',
+                    gradientFrom: normHex(bg.gradientFrom, colors.background),
+                    gradientTo: normHex(bg.gradientTo, colors.accent),
+                    gradientAngle: clampNumber(bg.gradientAngle, 0, 360, 135),
+                    pattern: ['dots', 'grid', 'diagonal'].includes(bg.pattern) ? bg.pattern : 'dots',
+                    blur: clampNumber(bg.blur, 0, 40, 0),
+                    dim: normUnit(bg.dim, 0)
+                }
+            };
+        }
+        function deriveCssVars(theme) {
+            const t = normalizeTheme(theme);
+            const c = t.colors;
+            const onAccent = contrastRatio('#000000', c.accent) >= contrastRatio('#ffffff', c.accent) ? '#000000' : '#ffffff';
+            const lightSurface = relativeLuminance(c.surface) > 0.35;
+            return {
+                '--theme-bg': c.background,
+                '--theme-surface': c.surface,
+                '--theme-inset': mixHex(c.surface, c.background, 0.55),
+                '--theme-border': c.border,
+                '--theme-text': c.text,
+                '--theme-muted': c.muted,
+                '--theme-accent': c.accent,
+                '--theme-on-accent': onAccent,
+                '--theme-error': lightSurface ? '#b91c1c' : '#f87171',
+                '--theme-ok': lightSurface ? '#047857' : '#34d399',
+                '--theme-font': t.font,
+                '--theme-font-scale': String(t.fontScale),
+                '--theme-gap': `${t.spacing}px`,
+                '--theme-radius': `${t.cornerRadius}px`,
+                '--theme-corner-radius': `${t.cornerRadius}px`,
+                '--theme-shadow': String(t.shadow),
+                '--theme-glow': String(t.glow),
+                '--theme-animation-speed': String(t.animationSpeed),
+                '--theme-widget-opacity': String(t.widgetOpacity),
+                '--theme-bg-blur': `${t.background.blur}px`,
+                '--theme-bg-dim': String(t.background.dim)
+            };
+        }
+        function applyBackground(theme) {
+            const t = normalizeTheme(theme);
+            const layer = document.getElementById('bgLayer');
+            const dim = document.getElementById('bgDim');
+            if (!layer || !dim) return;
+            const bg = t.background;
+            layer.style.backgroundImage = 'none';
+            layer.style.backgroundColor = 'transparent';
+            layer.style.backgroundSize = 'cover';
+            layer.style.filter = bg.blur > 0 ? `blur(${bg.blur}px)` : 'none';
+            layer.style.transform = bg.blur > 0 ? 'scale(1.06)' : 'none';
+            if (bg.type === 'gradient') {
+                layer.style.backgroundImage = `linear-gradient(${bg.gradientAngle}deg, ${bg.gradientFrom}, ${bg.gradientTo})`;
+            } else if (bg.type === 'pattern') {
+                const ink = `color-mix(in srgb, ${t.colors.accent} 28%, transparent)`;
+                if (bg.pattern === 'grid') {
+                    layer.style.backgroundImage = `linear-gradient(${ink} 1px, transparent 1px), linear-gradient(90deg, ${ink} 1px, transparent 1px)`;
+                    layer.style.backgroundSize = '32px 32px';
+                } else if (bg.pattern === 'diagonal') {
+                    layer.style.backgroundImage = `repeating-linear-gradient(45deg, ${ink} 0 2px, transparent 2px 18px)`;
+                } else {
+                    layer.style.backgroundImage = `radial-gradient(${ink} 1.6px, transparent 1.7px)`;
+                    layer.style.backgroundSize = '24px 24px';
+                }
+            } else if (bg.type === 'image' && wallpaperMeta && /^[A-Za-z0-9._-]+$/.test(String(wallpaperMeta.id))) {
+                layer.style.backgroundImage = `url("/api/wallpaper/image/${encodeURIComponent(wallpaperMeta.id)}")`;
+            }
+            dim.style.opacity = String(bg.type === 'solid' ? 0 : bg.dim);
+        }
+        // Live preview and saved themes take the same path: derived
+        // vars from the theme object, with the server's cssVars
+        // winning on load (they are the backend's own rendering).
+        function applyThemeObject(theme, serverVars, isPreview) {
+            const t = normalizeTheme(theme);
+            const vars = isPreview ? deriveCssVars(t) : { ...deriveCssVars(t), ...(serverVars || {}) };
+            for (const [key, value] of Object.entries(vars)) {
+                if (typeof value === 'string' || typeof value === 'number') {
+                    document.documentElement.style.setProperty(key, String(value));
+                }
+            }
+            document.body.dataset.density = t.density;
+            document.body.dataset.tileShape = t.tileShape;
+            document.body.classList.toggle('no-animations', !t.animations);
+            const grid = document.getElementById('widgetGrid');
+            if (grid) grid.classList.toggle('rows', t.layout === 'rows');
+            applyBackground(t);
+            schedulePackMasonry();
+            return t;
+        }
+        function isBuiltinTheme(theme) {
+            if (!theme) return false;
+            if (typeof theme.builtin === 'boolean') return theme.builtin;
+            return BUILTIN_THEME_IDS.has(theme.id);
+        }
+        function customizeErrorText(error) {
+            if (error && error.status === 401) {
+                return 'That needs your API key — unlock it in the API Keys widget (or set ai_os_api_key), then try again. Nothing was changed.';
+            }
+            return error?.message || 'Something went wrong. Nothing was changed.';
+        }
+        function setCustomizeStatus(text, kind, root) {
+            const el = (root || document).querySelector('#customizeStatus');
+            if (!el) return;
+            el.textContent = text || '';
+            el.className = `customize-status${kind ? ` ${kind}` : ''}`;
+            schedulePackMasonry();
+        }
+
+        async function loadWallpaper() {
+            try {
+                const data = await api('/wallpaper');
+                wallpaperMeta = data.wallpaper || null;
+            } catch {
+                wallpaperMeta = null; // endpoint optional until backend lands
+            }
+            updateWallpaperPreview();
+            if (!customizeDirty && currentTheme) applyBackground(currentTheme);
+        }
+        function updateWallpaperPreview(root) {
+            const scope = root || document;
+            const img = scope.querySelector('#customizeWallpaperPreview');
+            const removeBtn = scope.querySelector('#customizeWallpaperRemove');
+            const note = scope.querySelector('#customizeWallpaperState');
+            if (img) {
+                if (wallpaperMeta && /^[A-Za-z0-9._-]+$/.test(String(wallpaperMeta.id))) {
+                    img.src = `/api/wallpaper/image/${encodeURIComponent(wallpaperMeta.id)}`;
+                    img.hidden = false;
+                } else {
+                    img.removeAttribute('src');
+                    img.hidden = true;
+                }
+            }
+            if (removeBtn) removeBtn.disabled = !wallpaperMeta;
+            if (note) note.textContent = wallpaperMeta
+                ? `Wallpaper saved on this PC${wallpaperMeta.bytes ? ` (${Math.max(1, Math.round(wallpaperMeta.bytes / 1024))} KB)` : ''}. Pick Background: Image above to show it.`
+                : 'No wallpaper saved yet.';
+        }
+
+        // --- Layout settings (columns, headers, titles, clock) ---
+        function defaultLayoutSettings() {
+            return { columns: 0, showHeaders: true, showControls: true, title: '', greeting: '', clockFormat: '12', dateFormat: 'long', widgetTitles: {} };
+        }
+        function normalizeLayoutSettings(settings) {
+            const s = { ...defaultLayoutSettings(), ...(settings || {}) };
+            const columns = Number(s.columns);
+            s.columns = [2, 3, 4, 5, 6].includes(columns) ? columns : 0;
+            s.showHeaders = s.showHeaders !== false;
+            s.showControls = s.showControls !== false;
+            s.title = typeof s.title === 'string' ? s.title.slice(0, 120) : '';
+            s.greeting = typeof s.greeting === 'string' ? s.greeting.slice(0, 240) : '';
+            s.clockFormat = String(s.clockFormat).startsWith('24') ? '24' : '12';
+            s.dateFormat = ['long', 'short', 'numeric', 'iso'].includes(s.dateFormat) ? s.dateFormat
+                : s.dateFormat === 'full' ? 'long' : 'long';
+            const titles = {};
+            if (s.widgetTitles && typeof s.widgetTitles === 'object') {
+                for (const [id, title] of Object.entries(s.widgetTitles)) {
+                    if (typeof title === 'string' && title.trim()) titles[id] = title.slice(0, 80);
+                }
+            }
+            s.widgetTitles = titles;
+            return s;
+        }
+        function layoutSettings() {
+            return normalizeLayoutSettings(layoutDraftSettings || layout?.settings);
+        }
+        function savedLayoutSettings() {
+            return normalizeLayoutSettings(layout?.settings);
+        }
+        function applyLayoutSettings(settings) {
+            const s = normalizeLayoutSettings(settings);
+            const title = document.getElementById('dashboardTitle');
+            const greeting = document.getElementById('dashboardGreeting');
+            if (title) title.textContent = s.title.trim() || DEFAULT_DASHBOARD_TITLE;
+            if (greeting) greeting.textContent = s.greeting.trim() || DEFAULT_DASHBOARD_GREETING;
+            document.title = s.title.trim() || DEFAULT_DASHBOARD_TITLE;
+            document.body.classList.toggle('hide-widget-headers', !s.showHeaders);
+            document.body.classList.toggle('hide-widget-controls', !s.showControls);
+            const grid = document.getElementById('widgetGrid');
+            if (grid) {
+                for (const n of [2, 3, 4, 5, 6]) grid.classList.toggle(`cols-${n}`, s.columns === n);
+                grid.dataset.columns = String(s.columns);
+            }
+            tickClock();
+            schedulePackMasonry();
+        }
+        // Save widgets + settings together, preserving anything else
+        // the layout carries (panels, future fields) via the spread.
+        async function saveLayout(widgets, settings) {
+            const next = { ...(layout || {}), version: 1, widgets, settings: normalizeLayoutSettings(settings || savedLayoutSettings()) };
+            await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: next, apiKey: API_KEY }) });
+            layout = next;
+            return next;
+        }
+        function defaultWidgetTitle(id) {
+            if (id.startsWith('panel-')) {
+                const panel = panels.find((p) => p.id === id.slice('panel-'.length));
+                return panel?.title || 'Panel';
+            }
+            return widgetDefs[id]?.name || id;
+        }
+        function displayWidgetTitle(id, fallback) {
+            return layoutSettings().widgetTitles[id] || fallback || defaultWidgetTitle(id);
+        }
+
+        // --- Editor DOM helpers (no innerHTML with user data) ---
+        function czEl(tag, className, text) {
+            const el = document.createElement(tag);
+            if (className) el.className = className;
+            if (text !== undefined) el.textContent = text;
+            return el;
+        }
+        function czField(labelText, control) {
+            const label = czEl('label', 'customize-field');
+            const caption = czEl('span', '', labelText);
+            label.append(caption, control);
+            return label;
+        }
+        function czInput(id, type, attrs) {
+            const input = document.createElement('input');
+            input.id = id;
+            input.type = type;
+            for (const [key, value] of Object.entries(attrs || {})) input.setAttribute(key, value);
+            return input;
+        }
+        function czSelect(id, options) {
+            const select = document.createElement('select');
+            select.id = id;
+            for (const [value, text] of options) {
+                const opt = document.createElement('option');
+                opt.value = value;
+                opt.textContent = text;
+                select.appendChild(opt);
+            }
+            return select;
+        }
+        function czRangeField(id, labelText, min, max, step) {
+            const input = czInput(id, 'range', { min, max, step });
+            const label = czField(labelText, input);
+            const output = czEl('span', 'customize-value', '');
+            output.id = `${id}Value`;
+            label.firstChild.append(' ', output);
+            return label;
+        }
+        function czCheck(id, labelText) {
+            const label = czEl('label', 'customize-check');
+            const input = czInput(id, 'checkbox');
+            label.append(input, czEl('span', '', labelText));
+            return label;
+        }
+        function czButton(id, text, ghost) {
+            const btn = czEl('button', `btn btn-small${ghost ? ' btn-ghost' : ''}`, text);
+            btn.type = 'button';
+            if (id) btn.id = id;
+            return btn;
+        }
+        function czSection(title) {
+            const section = czEl('section', 'customize-section');
+            section.appendChild(czEl('h3', '', title));
+            return section;
+        }
+
+        function buildCustomizeWidget(id) {
+            const card = widgetCard(id, 'Customize / Theme Editor', '');
+            const body = card.querySelector('.widget-body');
+            body.appendChild(czEl('p', 'customize-help',
+                'Make it look like anything you want. Every change previews live on the whole dashboard — nothing is saved until you press Save or Apply, and Revert puts the saved theme back.'));
+
+            const gallerySection = czSection('Preset themes — tap one to apply it');
+            const gallery = czEl('div', 'customize-gallery');
+            gallery.id = 'customizeGallery';
+            gallerySection.appendChild(gallery);
+            body.appendChild(gallerySection);
+
+            const themeSection = czSection('Theme editor');
+            const grid = czEl('div', 'customize-grid');
+            const nameInput = czInput('customizeName', 'text', { maxlength: '60', autocomplete: 'off', spellcheck: 'false' });
+            const nameField = czField('Theme name', nameInput);
+            nameField.classList.add('customize-wide');
+            grid.append(
+                nameField,
+                czField('Background color', czInput('customizeColorBackground', 'color')),
+                czField('Widget (surface) color', czInput('customizeColorSurface', 'color')),
+                czField('Accent color', czInput('customizeColorAccent', 'color')),
+                czField('Text color', czInput('customizeColorText', 'color')),
+                czField('Muted text color', czInput('customizeColorMuted', 'color')),
+                czField('Border color', czInput('customizeColorBorder', 'color')),
+                czField('Font', czSelect('customizeFontStack', [
+                    ['system', 'System'], ['rounded', 'Rounded'], ['serif', 'Serif'],
+                    ['mono', 'Mono / terminal'], ['condensed', 'Condensed'], ['humanist', 'Humanist']
+                ])),
+                czRangeField('customizeFontScale', 'Text size', '0.85', '1.3', '0.01'),
+                czRangeField('customizeSpacing', 'Spacing (px)', '0', '48', '1'),
+                czRangeField('customizeCornerRadius', 'Corner roundness (px)', '0', '40', '1'),
+                czField('Density', czSelect('customizeDensity', [
+                    ['compact', 'Compact'], ['comfortable', 'Comfortable'], ['spacious', 'Spacious']
+                ])),
+                czField('Tile shape', czSelect('customizeTileShape', [
+                    ['rounded', 'Rounded'], ['square', 'Square'], ['pill', 'Pill']
+                ])),
+                czRangeField('customizeShadow', 'Shadow', '0', '1', '0.05'),
+                czRangeField('customizeGlow', 'Accent glow', '0', '1', '0.05'),
+                czRangeField('customizeWidgetOpacity', 'Widget opacity', '0', '1', '0.05'),
+                czRangeField('customizeAnimationSpeed', 'Animation speed', '0.25', '3', '0.25')
+            );
+            const animationsCheck = czCheck('customizeAnimations', 'Animations on');
+            grid.appendChild(animationsCheck);
+            themeSection.appendChild(grid);
+            const contrast = czEl('p', 'customize-contrast');
+            contrast.id = 'customizeContrast';
+            contrast.setAttribute('aria-live', 'polite');
+            themeSection.appendChild(contrast);
+            body.appendChild(themeSection);
+
+            const bgSection = czSection('Background & wallpaper');
+            const bgGrid = czEl('div', 'customize-grid');
+            bgGrid.append(
+                czField('Background type', czSelect('customizeBgType', [
+                    ['solid', 'Solid color'], ['gradient', 'Gradient'], ['pattern', 'Pattern'], ['image', 'Wallpaper image']
+                ])),
+                czField('Pattern', czSelect('customizeBgPattern', [
+                    ['dots', 'Dots'], ['grid', 'Grid'], ['diagonal', 'Diagonal stripes']
+                ])),
+                czField('Gradient start', czInput('customizeGradientFrom', 'color')),
+                czField('Gradient end', czInput('customizeGradientTo', 'color')),
+                czRangeField('customizeGradientAngle', 'Gradient angle (°)', '0', '360', '5'),
+                czRangeField('customizeBgBlur', 'Background blur (px)', '0', '40', '1'),
+                czRangeField('customizeBgDim', 'Background dim', '0', '1', '0.05')
+            );
+            bgSection.appendChild(bgGrid);
+            const preview = document.createElement('img');
+            preview.id = 'customizeWallpaperPreview';
+            preview.className = 'customize-wallpaper-preview';
+            preview.alt = 'Your saved wallpaper';
+            preview.loading = 'lazy';
+            preview.decoding = 'async';
+            preview.hidden = true;
+            bgSection.appendChild(preview);
+            const wallpaperState = czEl('p', 'customize-note');
+            wallpaperState.id = 'customizeWallpaperState';
+            bgSection.appendChild(wallpaperState);
+            const fileField = czField('Upload a wallpaper image (shrunk to max 1920px on this PC first)',
+                czInput('customizeWallpaperFile', 'file', { accept: 'image/*' }));
+            fileField.classList.add('customize-wide');
+            bgSection.appendChild(fileField);
+            const wallpaperActions = czEl('div', 'customize-actions');
+            wallpaperActions.appendChild(czButton('customizeWallpaperRemove', 'Remove wallpaper', true));
+            bgSection.appendChild(wallpaperActions);
+            bgSection.appendChild(czEl('p', 'customize-note',
+                'Wallpaper images stay on this PC only — they are never included in an exported theme file, so sharing a theme never shares your picture.'));
+            body.appendChild(bgSection);
+
+            const actions = czEl('div', 'customize-actions');
+            actions.append(
+                czButton('customizeSaveBtn', 'Save as my theme'),
+                czButton('customizeApplyBtn', 'Apply'),
+                czButton('customizeDuplicateBtn', 'Duplicate', true),
+                czButton('customizeDeleteBtn', 'Delete my theme', true),
+                czButton('customizeRevertBtn', 'Revert', true),
+                czButton('customizeExportBtn', 'Export JSON', true)
+            );
+            const importLabel = czEl('label', 'btn btn-small btn-ghost', 'Import JSON');
+            importLabel.htmlFor = 'customizeImportFile';
+            importLabel.style.display = 'inline-flex';
+            importLabel.style.alignItems = 'center';
+            importLabel.style.minHeight = '44px';
+            importLabel.style.cursor = 'pointer';
+            const importInput = czInput('customizeImportFile', 'file', { accept: 'application/json,.json' });
+            importInput.className = 'customize-import-input';
+            importInput.style.position = 'absolute';
+            importInput.style.opacity = '0';
+            importInput.style.width = '1px';
+            importInput.style.height = '1px';
+            actions.append(importLabel, importInput);
+            body.appendChild(actions);
+            const status = czEl('p', 'customize-status');
+            status.id = 'customizeStatus';
+            status.setAttribute('aria-live', 'polite');
+            body.appendChild(status);
+
+            const layoutSection = czSection('Layout freedom');
+            layoutSection.appendChild(czEl('p', 'customize-note',
+                'These preview live too. Press Save layout to keep them. Hiding widget controls never locks you out — the Customize button in the toolbar always stays visible.'));
+            const layoutGrid = czEl('div', 'customize-grid');
+            const titleField = czField('Dashboard title', czInput('customizeLayoutTitle', 'text', { maxlength: '120', autocomplete: 'off' }));
+            const greetingField = czField('Greeting', czInput('customizeLayoutGreeting', 'text', { maxlength: '240', autocomplete: 'off' }));
+            titleField.classList.add('customize-wide');
+            greetingField.classList.add('customize-wide');
+            layoutGrid.append(
+                czField('Columns', czSelect('customizeColumns', [
+                    ['0', 'Auto'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']
+                ])),
+                czField('Clock format', czSelect('customizeClockFormat', [['12', '12-hour'], ['24', '24-hour']])),
+                czField('Date format', czSelect('customizeDateFormat', [
+                    ['long', 'Long (Monday, June 1)'], ['short', 'Short (Mon, Jun 1, 2026)'],
+                    ['numeric', 'Numeric (06/01/2026)'], ['iso', 'ISO (2026-06-01)']
+                ])),
+                titleField,
+                greetingField,
+                czCheck('customizeShowHeaders', 'Show widget headers'),
+                czCheck('customizeShowControls', 'Show widget controls (move / size / remove)')
+            );
+            layoutSection.appendChild(layoutGrid);
+            const renameWrap = czEl('div', 'customize-grid');
+            renameWrap.id = 'customizeRenameWrap';
+            renameWrap.style.marginTop = '10px';
+            layoutSection.appendChild(czEl('p', 'customize-note', 'Rename widgets on screen (blank = default name):'));
+            layoutSection.appendChild(renameWrap);
+            const layoutActions = czEl('div', 'customize-actions');
+            layoutActions.appendChild(czButton('customizeSaveLayoutBtn', 'Save layout'));
+            layoutSection.appendChild(layoutActions);
+            body.appendChild(layoutSection);
+
+            wireCustomizeWidget(card);
+            fillCustomizeEditor(card);
+            renderCustomizeGallery(card);
+            updateWallpaperPreview(card);
+            return card;
+        }
+
+        function collectCustomizeDraft(card) {
+            const get = (id) => card.querySelector(`#${id}`);
+            const base = normalizeTheme(customizeDraft || currentTheme || {});
+            const fontStack = get('customizeFontStack').value;
+            const draft = {
+                ...base,
+                name: get('customizeName').value.trim() || 'My theme',
+                colors: {
+                    background: get('customizeColorBackground').value,
+                    surface: get('customizeColorSurface').value,
+                    accent: get('customizeColorAccent').value,
+                    text: get('customizeColorText').value,
+                    muted: get('customizeColorMuted').value,
+                    border: get('customizeColorBorder').value
+                },
+                fontStack,
+                font: FONT_STACKS[fontStack] || FONT_STACKS.system,
+                fontScale: Number(get('customizeFontScale').value),
+                spacing: Number(get('customizeSpacing').value),
+                cornerRadius: Number(get('customizeCornerRadius').value),
+                density: get('customizeDensity').value,
+                tileShape: get('customizeTileShape').value,
+                shadow: Number(get('customizeShadow').value),
+                glow: Number(get('customizeGlow').value),
+                widgetOpacity: Number(get('customizeWidgetOpacity').value),
+                animations: get('customizeAnimations').checked,
+                animationSpeed: Number(get('customizeAnimationSpeed').value),
+                background: {
+                    type: get('customizeBgType').value,
+                    pattern: get('customizeBgPattern').value,
+                    gradientFrom: get('customizeGradientFrom').value,
+                    gradientTo: get('customizeGradientTo').value,
+                    gradientAngle: Number(get('customizeGradientAngle').value),
+                    blur: Number(get('customizeBgBlur').value),
+                    dim: Number(get('customizeBgDim').value)
+                }
+            };
+            customizeDraft = normalizeTheme(draft);
+            return customizeDraft;
+        }
+        function updateCustomizeOutputs(card, draft) {
+            const set = (id, text) => { const el = card.querySelector(`#${id}Value`); if (el) el.textContent = text; };
+            set('customizeFontScale', `${Math.round(draft.fontScale * 100)}%`);
+            set('customizeSpacing', `${draft.spacing}px`);
+            set('customizeCornerRadius', `${draft.cornerRadius}px`);
+            set('customizeShadow', draft.shadow.toFixed(2));
+            set('customizeGlow', draft.glow.toFixed(2));
+            set('customizeWidgetOpacity', `${Math.round(draft.widgetOpacity * 100)}%`);
+            set('customizeAnimationSpeed', `${draft.animationSpeed}×`);
+            set('customizeGradientAngle', `${draft.background.gradientAngle}°`);
+            set('customizeBgBlur', `${draft.background.blur}px`);
+            set('customizeBgDim', `${Math.round(draft.background.dim * 100)}%`);
+        }
+        function updateContrastWarning(card, draft) {
+            const el = card.querySelector('#customizeContrast');
+            if (!el) return;
+            const textRatio = contrastRatio(draft.colors.text, draft.colors.background);
+            const mutedRatio = contrastRatio(draft.colors.muted, draft.colors.background);
+            const warnings = [];
+            if (textRatio < 4.5) warnings.push(`text on background is ${textRatio.toFixed(2)}:1`);
+            if (mutedRatio < 4.5) warnings.push(`muted text on background is ${mutedRatio.toFixed(2)}:1`);
+            el.classList.toggle('warn', warnings.length > 0);
+            el.textContent = warnings.length
+                ? `⚠ Low contrast: ${warnings.join(' and ')} — below the 4.5:1 readability guideline. You can still save it, but it may be hard to read.`
+                : `Contrast looks readable: text ${textRatio.toFixed(2)}:1, muted ${mutedRatio.toFixed(2)}:1 on the background (guideline 4.5:1).`;
+        }
+        function fillCustomizeEditor(card) {
+            const draft = normalizeTheme(customizeDraft || currentTheme || {});
+            customizeDraft = draft;
+            const set = (id, value) => { const el = card.querySelector(`#${id}`); if (el) el.value = value; };
+            set('customizeName', draft.name);
+            set('customizeColorBackground', draft.colors.background);
+            set('customizeColorSurface', draft.colors.surface);
+            set('customizeColorAccent', draft.colors.accent);
+            set('customizeColorText', draft.colors.text);
+            set('customizeColorMuted', draft.colors.muted);
+            set('customizeColorBorder', draft.colors.border);
+            set('customizeFontStack', draft.fontStack);
+            set('customizeFontScale', draft.fontScale);
+            set('customizeSpacing', draft.spacing);
+            set('customizeCornerRadius', draft.cornerRadius);
+            set('customizeDensity', draft.density);
+            set('customizeTileShape', draft.tileShape);
+            set('customizeShadow', draft.shadow);
+            set('customizeGlow', draft.glow);
+            set('customizeWidgetOpacity', draft.widgetOpacity);
+            set('customizeAnimationSpeed', draft.animationSpeed);
+            const animations = card.querySelector('#customizeAnimations');
+            if (animations) animations.checked = draft.animations;
+            set('customizeBgType', draft.background.type);
+            set('customizeBgPattern', draft.background.pattern);
+            set('customizeGradientFrom', draft.background.gradientFrom);
+            set('customizeGradientTo', draft.background.gradientTo);
+            set('customizeGradientAngle', draft.background.gradientAngle);
+            set('customizeBgBlur', draft.background.blur);
+            set('customizeBgDim', draft.background.dim);
+            const deleteBtn = card.querySelector('#customizeDeleteBtn');
+            if (deleteBtn) deleteBtn.disabled = isBuiltinTheme(draft);
+            updateCustomizeOutputs(card, draft);
+            updateContrastWarning(card, draft);
+            fillLayoutEditor(card);
+        }
+        function fillLayoutEditor(card) {
+            const s = layoutSettings();
+            const set = (id, value) => { const el = card.querySelector(`#${id}`); if (el) el.value = value; };
+            set('customizeColumns', String(s.columns));
+            set('customizeClockFormat', s.clockFormat);
+            set('customizeDateFormat', s.dateFormat);
+            set('customizeLayoutTitle', s.title);
+            set('customizeLayoutGreeting', s.greeting);
+            const headers = card.querySelector('#customizeShowHeaders');
+            const controls = card.querySelector('#customizeShowControls');
+            if (headers) headers.checked = s.showHeaders;
+            if (controls) controls.checked = s.showControls;
+            const wrap = card.querySelector('#customizeRenameWrap');
+            if (!wrap) return;
+            wrap.textContent = '';
+            for (const w of (layout?.widgets || [])) {
+                const input = czInput('', 'text', { maxlength: '80', autocomplete: 'off' });
+                input.removeAttribute('id');
+                input.dataset.renameWidget = w.id;
+                input.value = s.widgetTitles[w.id] || '';
+                input.placeholder = defaultWidgetTitle(w.id);
+                input.setAttribute('aria-label', `Rename ${defaultWidgetTitle(w.id)} widget`);
+                wrap.appendChild(czField(defaultWidgetTitle(w.id), input));
+            }
+            wrap.querySelectorAll('[data-rename-widget]').forEach((input) => {
+                input.addEventListener('input', () => onLayoutEditorInput(card));
+            });
+        }
+        function collectLayoutSettings(card) {
+            const get = (id) => card.querySelector(`#${id}`);
+            const widgetTitles = {};
+            card.querySelectorAll('[data-rename-widget]').forEach((input) => {
+                const value = input.value.trim();
+                if (value) widgetTitles[input.dataset.renameWidget] = value;
+            });
+            return normalizeLayoutSettings({
+                columns: Number(get('customizeColumns').value),
+                clockFormat: get('customizeClockFormat').value,
+                dateFormat: get('customizeDateFormat').value,
+                title: get('customizeLayoutTitle').value,
+                greeting: get('customizeLayoutGreeting').value,
+                showHeaders: get('customizeShowHeaders').checked,
+                showControls: get('customizeShowControls').checked,
+                widgetTitles
+            });
+        }
+        function onLayoutEditorInput(card) {
+            layoutDraftSettings = collectLayoutSettings(card);
+            applyLayoutSettings(layoutDraftSettings);
+            // Rename previews live on the widget headers themselves.
+            for (const w of (layout?.widgets || [])) {
+                const head = document.querySelector(`[data-widget-id="${CSS.escape(w.id)}"] .widget-head h2`);
+                if (head) head.textContent = layoutDraftSettings.widgetTitles[w.id] || defaultWidgetTitle(w.id);
+            }
+        }
+        function onCustomizeInput(card) {
+            customizeDirty = true;
+            const draft = collectCustomizeDraft(card);
+            applyThemeObject(draft, null, true);
+            updateCustomizeOutputs(card, draft);
+            updateContrastWarning(card, draft);
+        }
+
+        const galleryDetailFetches = new Set();
+        function renderCustomizeGallery(root) {
+            const gallery = (root || document).querySelector('#customizeGallery');
+            if (!gallery) return;
+            gallery.textContent = '';
+            if (!themesList.length) {
+                gallery.appendChild(czEl('p', 'muted', 'Themes are still loading…'));
+                return;
+            }
+            for (const theme of themesList) {
+                const btn = czEl('button', `customize-preset${theme.current || theme.id === currentTheme?.id ? ' current' : ''}`);
+                btn.type = 'button';
+                btn.setAttribute('aria-label', `Apply theme ${theme.name || theme.id}`);
+                const name = czEl('span', 'customize-preset-name',
+                    `${theme.name || theme.id}${theme.current || theme.id === currentTheme?.id ? ' ✓' : ''}`);
+                btn.appendChild(name);
+                const swatches = czEl('span', 'customize-swatches');
+                const colors = theme.colors || {};
+                for (const key of ['background', 'surface', 'accent', 'text']) {
+                    const swatch = czEl('span', 'customize-swatch');
+                    if (isHexColor(colors[key])) swatch.style.backgroundColor = colors[key];
+                    swatches.appendChild(swatch);
+                }
+                btn.appendChild(swatches);
+                btn.addEventListener('click', () => void applyThemeById(theme.id));
+                gallery.appendChild(btn);
+                // List entries may be summaries without colors; fetch
+                // the full theme once for its swatches.
+                if (!theme.colors && !galleryDetailFetches.has(theme.id)) {
+                    galleryDetailFetches.add(theme.id);
+                    api(`/themes/${encodeURIComponent(theme.id)}`).then((data) => {
+                        const full = data.theme || data;
+                        const entry = themesList.find((t) => t.id === theme.id);
+                        if (entry && full.colors) { entry.colors = full.colors; renderCustomizeGallery(); }
+                    }).catch(() => {});
+                }
+            }
+            schedulePackMasonry();
+        }
+        async function applyThemeById(themeId) {
+            try {
+                await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId, apiKey: API_KEY }) });
+                customizeDirty = false;
+                await loadThemes();
+                const card = document.querySelector('[data-widget-id="customize"]');
+                if (card) fillCustomizeEditor(card);
+                setCustomizeStatus(`Applied “${currentTheme?.name || themeId}”.`, 'ok');
+            } catch (e) {
+                setCustomizeStatus(`Could not apply that theme: ${customizeErrorText(e)}`, 'error');
+            }
+        }
+        function uniqueThemeId(baseId) {
+            let id = baseId;
+            let n = 2;
+            while (themesList.some((t) => t.id === id)) {
+                id = `${baseId.slice(0, 60)}-${n}`;
+                n += 1;
+            }
+            return id;
+        }
+        // Save the draft as a user theme. Editing your own theme
+        // under its own name updates it; anything else (a builtin,
+        // or a new name) becomes a new theme, never overwriting a
+        // built-in.
+        async function saveCustomizeDraft(card) {
+            const draft = collectCustomizeDraft(card);
+            const existing = themesList.find((t) => t.id === draft.id);
+            let id = draft.id;
+            if (!existing || isBuiltinTheme(existing) || existing.name !== draft.name) {
+                id = slugifyThemeName(draft.name);
+                if (BUILTIN_THEME_IDS.has(id)) id = `${id}-mine`;
+                const clash = themesList.find((t) => t.id === id);
+                if (clash && isBuiltinTheme(clash)) id = `${id}-mine`;
+                else if (clash && clash.name !== draft.name) id = uniqueThemeId(id);
+            }
+            const theme = { ...draft, id };
+            const data = await api('/themes', { method: 'POST', headers, body: JSON.stringify({ theme, apiKey: API_KEY }) });
+            const saved = normalizeTheme(data.theme || theme);
+            customizeDraft = saved;
+            return saved;
+        }
+        async function refreshCustomizeAfterThemeChange(card, message) {
+            customizeDirty = false;
+            await loadThemes();
+            if (card && document.contains(card)) fillCustomizeEditor(card);
+            setCustomizeStatus(message, 'ok');
+        }
+
+        // Downscale in the browser before upload: max 1920px,
+        // WebP/JPEG quality 0.85. If canvas decoding fails, the
+        // original is sent only under a plain size cap.
+        const WALLPAPER_MAX_BYTES = 4 * 1024 * 1024;
+        function blobToBase64(blob) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+                reader.onerror = () => reject(new Error('Could not read that image file.'));
+                reader.readAsDataURL(blob);
+            });
+        }
+        async function decodeWallpaperImage(file) {
+            if (typeof createImageBitmap === 'function') {
+                try { return await createImageBitmap(file); } catch { /* fall through */ }
+            }
+            const url = URL.createObjectURL(file);
+            try {
+                const img = new Image();
+                img.decoding = 'async';
+                await new Promise((resolve, reject) => {
+                    img.onload = resolve;
+                    img.onerror = () => reject(new Error('decode failed'));
+                    img.src = url;
+                });
+                return img;
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        }
+        async function prepareWallpaperUpload(file) {
+            try {
+                const image = await decodeWallpaperImage(file);
+                const width = image.naturalWidth || image.width;
+                const height = image.naturalHeight || image.height;
+                if (!width || !height) throw new Error('decode failed');
+                const scale = Math.min(1, 1920 / Math.max(width, height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(width * scale));
+                canvas.height = Math.max(1, Math.round(height * scale));
+                canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+                if (typeof image.close === 'function') image.close();
+                const toBlob = (type, quality) => new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+                let blob = await toBlob('image/webp', 0.85);
+                if (!blob || blob.type !== 'image/webp') blob = await toBlob('image/jpeg', 0.85);
+                if (blob && blob.size > WALLPAPER_MAX_BYTES) blob = await toBlob('image/jpeg', 0.7);
+                if (!blob) throw new Error('encode failed');
+                if (blob.size > WALLPAPER_MAX_BYTES) {
+                    throw new Error('That image is still over 4 MB after shrinking — try a smaller or simpler picture.');
+                }
+                return { imageBase64: await blobToBase64(blob), mime: blob.type || 'image/jpeg' };
+            } catch (e) {
+                if (e.message && e.message.includes('4 MB')) throw e;
+                if (file.size > WALLPAPER_MAX_BYTES) {
+                    throw new Error('That image could not be shrunk in this browser and is over the 4 MB upload cap — try a smaller picture (under 4 MB).');
+                }
+                return { imageBase64: await blobToBase64(file), mime: file.type || 'image/jpeg' };
+            }
+        }
+
+        function wireCustomizeWidget(card) {
+            const get = (id) => card.querySelector(`#${id}`);
+            const themeInputs = ['customizeName', 'customizeColorBackground', 'customizeColorSurface', 'customizeColorAccent',
+                'customizeColorText', 'customizeColorMuted', 'customizeColorBorder', 'customizeFontStack', 'customizeFontScale',
+                'customizeSpacing', 'customizeCornerRadius', 'customizeDensity', 'customizeTileShape', 'customizeShadow',
+                'customizeGlow', 'customizeWidgetOpacity', 'customizeAnimationSpeed', 'customizeAnimations', 'customizeBgType',
+                'customizeBgPattern', 'customizeGradientFrom', 'customizeGradientTo', 'customizeGradientAngle',
+                'customizeBgBlur', 'customizeBgDim'];
+            for (const id of themeInputs) {
+                const el = get(id);
+                if (el) el.addEventListener('input', () => {
+                    if (id === 'customizeTileShape') {
+                        // Tile shape and corner radius are two views of
+                        // the same look; keep the slider in step.
+                        get('customizeCornerRadius').value = el.value === 'square' ? 4 : el.value === 'pill' ? 32 : 16;
+                    }
+                    onCustomizeInput(card);
+                });
+            }
+            for (const id of ['customizeColumns', 'customizeClockFormat', 'customizeDateFormat', 'customizeLayoutTitle',
+                'customizeLayoutGreeting', 'customizeShowHeaders', 'customizeShowControls']) {
+                const el = get(id);
+                if (el) el.addEventListener('input', () => onLayoutEditorInput(card));
+            }
+            get('customizeSaveBtn').addEventListener('click', async () => {
+                try {
+                    const saved = await saveCustomizeDraft(card);
+                    await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId: saved.id, apiKey: API_KEY }) });
+                    await refreshCustomizeAfterThemeChange(card, `Saved and applied “${saved.name}”. It is yours — export it any time.`);
+                } catch (e) { setCustomizeStatus(`Could not save: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeApplyBtn').addEventListener('click', async () => {
+                try {
+                    if (!customizeDirty && currentTheme) {
+                        await applyThemeById(collectCustomizeDraft(card).id);
+                        return;
+                    }
+                    const saved = await saveCustomizeDraft(card);
+                    await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId: saved.id, apiKey: API_KEY }) });
+                    await refreshCustomizeAfterThemeChange(card, `Applied “${saved.name}” (saved as your theme first, so it sticks).`);
+                } catch (e) { setCustomizeStatus(`Could not apply: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeDuplicateBtn').addEventListener('click', async () => {
+                try {
+                    const draft = collectCustomizeDraft(card);
+                    const sourceId = themesList.some((t) => t.id === draft.id) ? draft.id : currentTheme?.id;
+                    if (!sourceId) throw new Error('No saved theme to duplicate yet — save first.');
+                    const name = `${draft.name} copy`.slice(0, 60);
+                    const id = uniqueThemeId(slugifyThemeName(name));
+                    await api(`/themes/${encodeURIComponent(sourceId)}/duplicate`, {
+                        method: 'POST', headers, body: JSON.stringify({ id, name, apiKey: API_KEY })
+                    });
+                    await loadThemes();
+                    const data = await api(`/themes/${encodeURIComponent(id)}`).catch(() => null);
+                    if (data) {
+                        customizeDraft = normalizeTheme(data.theme || data);
+                        customizeDirty = true; // previewing the copy, not applied yet
+                        applyThemeObject(customizeDraft, null, true);
+                        fillCustomizeEditor(card);
+                    }
+                    setCustomizeStatus(`Duplicated as “${name}” — you are previewing the copy. Press Apply to use it.`, 'ok', card);
+                } catch (e) { setCustomizeStatus(`Could not duplicate: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeDeleteBtn').addEventListener('click', async () => {
+                const draft = collectCustomizeDraft(card);
+                if (isBuiltinTheme(draft)) {
+                    setCustomizeStatus('Built-in themes cannot be deleted — duplicate one and make it yours instead.', 'error', card);
+                    return;
+                }
+                if (!window.confirm(`Delete your theme “${draft.name}”? This cannot be undone.`)) return;
+                try {
+                    await api(`/themes/${encodeURIComponent(draft.id)}`, {
+                        method: 'DELETE', headers, body: JSON.stringify({ apiKey: API_KEY })
+                    });
+                    customizeDirty = false;
+                    customizeDraft = null;
+                    await loadThemes();
+                    fillCustomizeEditor(card);
+                    setCustomizeStatus(`Deleted “${draft.name}”.`, 'ok', card);
+                } catch (e) { setCustomizeStatus(`Could not delete: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeRevertBtn').addEventListener('click', () => {
+                customizeDirty = false;
+                customizeDraft = normalizeTheme(currentTheme || {});
+                applyThemeObject(customizeDraft, null, true);
+                fillCustomizeEditor(card);
+                setCustomizeStatus('Back to your saved theme — preview changes thrown away.', 'ok', card);
+            });
+            get('customizeExportBtn').addEventListener('click', async () => {
+                try {
+                    const draft = collectCustomizeDraft(card);
+                    let theme = draft;
+                    if (!customizeDirty && themesList.some((t) => t.id === draft.id)) {
+                        const data = await api(`/themes/${encodeURIComponent(draft.id)}/export`).catch(() => null);
+                        if (data) theme = data.theme || data;
+                    }
+                    const { wallpaper, backgroundImage, ...exportable } = theme;
+                    const blob = new Blob([JSON.stringify(exportable, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `${slugifyThemeName(theme.name || theme.id)}.json`;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    URL.revokeObjectURL(url);
+                    setCustomizeStatus('Theme JSON downloaded. Your wallpaper image is not in it — it stays on this PC.', 'ok', card);
+                } catch (e) { setCustomizeStatus(`Could not export: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeImportFile').addEventListener('change', async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                try {
+                    if (file.size > 256 * 1024) throw new Error('That file is too big to be a theme (max 256 KB).');
+                    let parsed;
+                    try { parsed = JSON.parse(await file.text()); } catch { throw new Error('That file is not valid JSON.'); }
+                    const theme = parsed.theme || parsed;
+                    // Parsed here, validated on the server — the import
+                    // endpoint is the authority on what a theme may be.
+                    const data = await api('/themes/import', { method: 'POST', headers, body: JSON.stringify({ theme, apiKey: API_KEY }) });
+                    const importedId = data.theme?.id || data.id || theme.id;
+                    customizeDirty = false;
+                    if (importedId) {
+                        await api('/themes/apply', { method: 'POST', headers, body: JSON.stringify({ themeId: importedId, apiKey: API_KEY }) }).catch(() => {});
+                    }
+                    await loadThemes();
+                    fillCustomizeEditor(card);
+                    setCustomizeStatus(`Imported${currentTheme ? ` and applied “${currentTheme.name}”` : ' the theme'}.`, 'ok', card);
+                } catch (e) { setCustomizeStatus(`Could not import: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeWallpaperFile').addEventListener('change', async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                try {
+                    if (!file.type.startsWith('image/')) throw new Error('Pick an image file for the wallpaper.');
+                    setCustomizeStatus('Shrinking and uploading your wallpaper…', '', card);
+                    const upload = await prepareWallpaperUpload(file);
+                    await api('/wallpaper', { method: 'POST', headers, body: JSON.stringify({ ...upload, apiKey: API_KEY }) });
+                    await loadWallpaper();
+                    get('customizeBgType').value = 'image';
+                    onCustomizeInput(card);
+                    updateWallpaperPreview(card);
+                    setCustomizeStatus('Wallpaper uploaded and previewing. Press Save or Apply so the image background sticks.', 'ok', card);
+                } catch (e) { setCustomizeStatus(`Could not upload wallpaper: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeWallpaperRemove').addEventListener('click', async () => {
+                try {
+                    await api('/wallpaper', { method: 'DELETE', headers, body: JSON.stringify({ apiKey: API_KEY }) });
+                    wallpaperMeta = null;
+                    updateWallpaperPreview(card);
+                    onCustomizeInput(card);
+                    setCustomizeStatus('Wallpaper removed from this PC.', 'ok', card);
+                } catch (e) { setCustomizeStatus(`Could not remove wallpaper: ${customizeErrorText(e)}`, 'error', card); }
+            });
+            get('customizeSaveLayoutBtn').addEventListener('click', async () => {
+                try {
+                    const settings = collectLayoutSettings(card);
+                    await saveLayout(layout.widgets, settings);
+                    layoutDraftSettings = null;
+                    const scrollY = window.scrollY;
+                    renderWidgets();
+                    applyLayoutSettings(settings);
+                    window.scrollTo(0, scrollY);
+                    setCustomizeStatus('Layout saved — columns, titles, clock and headers will look like this next time too.', 'ok');
+                } catch (e) { setCustomizeStatus(`Could not save layout: ${customizeErrorText(e)}`, 'error', card); }
+            });
+        }
+
+        // Toolbar entry point: always visible, even when widget
+        // headers/controls are hidden, so there is always a way back.
+        async function openCustomize() {
+            let el = document.querySelector('[data-widget-id="customize"]');
+            if (!el) {
+                try {
+                    await saveLayout([...layout.widgets, { id: 'customize', size: 'large' }]);
+                    await refresh();
+                } catch (e) {
+                    alert(`Could not open Customize: ${customizeErrorText(e)}`);
+                    return;
+                }
+                el = document.querySelector('[data-widget-id="customize"]');
+            }
+            if (!el) return;
+            const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+            const focusTarget = el.querySelector('#customizeName') || el.querySelector('button, input, select');
+            if (focusTarget) focusTarget.focus({ preventScroll: true });
+        }
+        // --- end Customize widget ----------------------------------
 
         // --- API Keys widget --------------------------------------
         // Provider keys go straight from the password field to
@@ -2207,10 +3330,22 @@
 
         function tickClock() {
             const now = new Date();
+            const settings = layoutSettings();
             const t = document.getElementById('clockTime');
-            if (t) t.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            if (t) t.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: settings.clockFormat !== '24' });
             const d = document.getElementById('clockDate');
-            if (d) d.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+            if (d) {
+                if (settings.dateFormat === 'iso') {
+                    const pad = (n) => String(n).padStart(2, '0');
+                    d.textContent = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+                } else if (settings.dateFormat === 'numeric') {
+                    d.textContent = now.toLocaleDateString([], { year: 'numeric', month: '2-digit', day: '2-digit' });
+                } else if (settings.dateFormat === 'short') {
+                    d.textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+                } else {
+                    d.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+                }
+            }
         }
 
         async function loadHardwareInfo() {
@@ -2357,7 +3492,7 @@
                 document.body.classList.toggle('lightweight', Boolean(perf.performance?.lightweight));
                 scheduleStatusPoll(perf.performance?.refreshIntervalMs);
             } catch { /* profile optional */ }
-            await Promise.allSettled([loadThemes(), loadGames(), loadPanels()]);
+            await Promise.allSettled([loadThemes(), loadGames(), loadPanels(), loadWallpaper()]);
             try {
                 await loadLayout();
             } catch (e) {
@@ -2375,8 +3510,9 @@
                     { id: 'apikeys', size: 'large' },
                     { id: 'permissions', size: 'large' }
                 ] };
-                widgetDefs = {};
+                widgetDefs = { customize: { id: 'customize', name: 'Customize / Theme Editor', defaultSize: 'large' } };
                 renderWidgets();
+                applyLayoutSettings(layoutSettings());
             }
             void loadHardwareInfo().then(schedulePackMasonry);
             void loadPresets().then(schedulePackMasonry);
@@ -2403,6 +3539,9 @@
         }
 
         document.getElementById('resetBtn').addEventListener('click', async () => {
+            customizeDirty = false;
+            customizeDraft = null;
+            layoutDraftSettings = null;
             try {
                 await api('/layout/reset', { method: 'POST', headers, body: JSON.stringify({ apiKey: API_KEY }) });
             } catch (e) { alert(`Could not reset: ${e.message}`); }
@@ -2414,10 +3553,12 @@
             if (!select.value) return;
             const widgets = [...layout.widgets, { id: select.value, size: widgetDefs[select.value]?.defaultSize || 'medium' }];
             try {
-                await api('/layout', { method: 'POST', headers, body: JSON.stringify({ layout: { version: 1, widgets }, apiKey: API_KEY }) });
+                await saveLayout(widgets);
             } catch (e) { alert(`Could not add widget: ${e.message}`); }
             await refresh();
         });
+
+        document.getElementById('customizeBtn').addEventListener('click', () => void openCustomize());
 
         function startDashboard() {
             refresh().catch(() => {

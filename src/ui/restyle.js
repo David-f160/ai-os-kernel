@@ -29,13 +29,14 @@
  *   recognised mid-message, because they are commands by shape.
  *
  * Every rule below maps to an action the theme/layout system can
- * actually do: apply a built-in theme, move the games widget to the
- * front, hide/show widgets, or switch the layout style. If a request
- * asks for something we cannot do, the parser says so instead of
- * pretending.
+ * actually do: apply a built-in theme, customize the current theme
+ * (colors, tile shape, text size, density, opacity, animations),
+ * change layout settings, resize a widget, move the games widget to
+ * the front, or hide/show widgets. If a request asks for something
+ * we cannot do, the parser says so instead of pretending.
  */
 
-import { BUILTIN_THEMES } from './themes.js';
+import { BUILTIN_THEMES, applyThemePatch, contrastRatio } from './themes.js';
 import { isReportedSpeech } from './reported-speech.js';
 
 // Anchor for "short direct command" patterns: start of the message
@@ -54,6 +55,25 @@ function anchored(body) {
 function anywhere(body) {
   return new RegExp(String.raw`\b(?:${body})\b`);
 }
+
+
+/**
+ * Color looks for "make it purple" and friends: an accent plus a
+ * matching background/surface/border tint in dark and light variants.
+ * applyRestyle picks the variant from the current theme (or the
+ * dark/light shade asked for) and only replaces text/muted when the
+ * current ones would not stay readable on the new background.
+ */
+export const COLOR_LOOKS = {
+  purple: { accent: '#a855f7', dark: { background: '#1a0b2e', surface: '#2a1450', border: '#5b21b6', gradientTo: '#2e1065' }, light: { background: '#f5f3ff', surface: '#ffffff', border: '#c4b5fd', gradientTo: '#ede9fe' } },
+  blue: { accent: '#3b82f6', dark: { background: '#0a1628', surface: '#12263f', border: '#1d4ed8', gradientTo: '#172554' }, light: { background: '#eff6ff', surface: '#ffffff', border: '#93c5fd', gradientTo: '#dbeafe' } },
+  green: { accent: '#22c55e', dark: { background: '#071a0e', surface: '#0f2d1a', border: '#166534', gradientTo: '#052e16' }, light: { background: '#f0fdf4', surface: '#ffffff', border: '#86efac', gradientTo: '#dcfce7' } },
+  red: { accent: '#ef4444', dark: { background: '#1f0a0a', surface: '#331212', border: '#991b1b', gradientTo: '#450a0a' }, light: { background: '#fef2f2', surface: '#ffffff', border: '#fca5a5', gradientTo: '#fee2e2' } },
+  pink: { accent: '#ec4899', dark: { background: '#200a18', surface: '#36122a', border: '#9d174d', gradientTo: '#500724' }, light: { background: '#fdf2f8', surface: '#ffffff', border: '#f9a8d4', gradientTo: '#fce7f3' } },
+  orange: { accent: '#f97316', dark: { background: '#201106', surface: '#361d0d', border: '#9a3412', gradientTo: '#431407' }, light: { background: '#fff7ed', surface: '#ffffff', border: '#fdba74', gradientTo: '#ffedd5' } },
+  teal: { accent: '#14b8a6', dark: { background: '#04201d', surface: '#0a3330', border: '#0f766e', gradientTo: '#042f2e' }, light: { background: '#f0fdfa', surface: '#ffffff', border: '#5eead4', gradientTo: '#ccfbf1' } },
+  yellow: { accent: '#eab308', dark: { background: '#1c1804', surface: '#2e2808', border: '#a16207', gradientTo: '#422006' }, light: { background: '#fefce8', surface: '#ffffff', border: '#fde047', gradientTo: '#fef9c3' } }
+};
 
 // Each rule: what the user said (regexes, case-insensitive — the text
 // is lowercased first) -> action. Order matters: more specific first.
@@ -96,6 +116,214 @@ const RULES = [
     ],
     action: { type: 'show-widget', widget: 'games' },
     summary: 'Put the games row back on the screen.'
+  },
+
+  {
+    id: 'games-huge',
+    patterns: [
+      anywhere(String.raw`make (?:my |the )?games (?:huge|bigger|extra large|xlarge)`),
+      anchored(String.raw`(?:huge|bigger) games`),
+      anchored(String.raw`games (?:huge|bigger|extra large|xlarge)`)
+    ],
+    action: { type: 'widget-size', widget: 'games', size: 'xlarge', moveToFront: true },
+    summary: 'Made your games extra large and moved them to the front.'
+  },
+  {
+    // Before 'minimal': "minimal, no animations" is about motion,
+    // not a theme switch.
+    id: 'animations-off',
+    patterns: [
+      anywhere(String.raw`(?:turn|switch) (?:the )?animations? off`),
+      anywhere(String.raw`(?:turn|switch) off (?:the )?animations?`),
+      anywhere(String.raw`(?:disable|stop|kill) (?:the )?animations?`),
+      anywhere(String.raw`minimal(?:ist)?,? no animations?`),
+      anchored(String.raw`no animations?`),
+      anchored(String.raw`animations? off`)
+    ],
+    action: { type: 'customize-theme', patch: { animations: false } },
+    summary: 'Turned animations off.'
+  },
+  {
+    id: 'animations-on',
+    patterns: [
+      anywhere(String.raw`(?:turn|switch) (?:the )?animations? (?:back )?on`),
+      anywhere(String.raw`(?:turn|switch) (?:back )?on (?:the )?animations?`),
+      anywhere(String.raw`enable (?:the )?animations?`),
+      anchored(String.raw`animations? (?:back )?on`)
+    ],
+    action: { type: 'customize-theme', patch: { animations: true } },
+    summary: 'Turned animations on.'
+  },
+  {
+    // Before 'theme-console': "big rounded tiles" is a tile shape,
+    // not the console theme's big square tiles.
+    id: 'tiles-rounded',
+    patterns: [
+      anywhere(String.raw`make (?:the )?tiles (?:big and )?rounded`),
+      anchored(String.raw`big rounded tiles`),
+      anchored(String.raw`rounded tiles`)
+    ],
+    action: { type: 'customize-theme', patch: { tileShape: 'rounded', cornerRadius: 28 } },
+    summary: 'Made the tiles big and rounded.'
+  },
+  {
+    id: 'tiles-square',
+    patterns: [
+      anywhere(String.raw`make (?:the )?tiles square`),
+      anchored(String.raw`square tiles`)
+    ],
+    action: { type: 'customize-theme', patch: { tileShape: 'square', cornerRadius: 4 } },
+    summary: 'Made the tiles square.'
+  },
+  {
+    id: 'tiles-pill',
+    patterns: [
+      anywhere(String.raw`make (?:the )?tiles (?:pill|pill-shaped|fully rounded)`),
+      anchored(String.raw`pill(?:-shaped)? tiles`)
+    ],
+    // cornerRadius null clears any explicit radius so the pill
+    // shape's full rounding decides.
+    action: { type: 'customize-theme', patch: { tileShape: 'pill', cornerRadius: null } },
+    summary: 'Made the tiles pill-shaped.'
+  },
+  // Built-in preset names. Bare names only as a short direct command
+  // ("neon", "cozy warm"); inside a statement they do not match.
+  ...[
+    ['neon', 'neon', 'Neon'],
+    ['cozy-warm', String.raw`cozy[ -]warm`, 'Cozy Warm'],
+    ['forest', 'forest', 'Forest'],
+    ['ocean', 'ocean', 'Ocean'],
+    ['mono-terminal', String.raw`mono[ -]terminal`, 'Mono Terminal'],
+    ['pastel', 'pastel', 'Pastel']
+  ].map(([themeId, nameRe, label]) => ({
+    id: `theme-${themeId}`,
+    patterns: [
+      anywhere(String.raw`make ${IT} (?:look )?(?:like )?(?:the )?${nameRe}(?: theme| look| mode)?`),
+      anchored(String.raw`(?:switch|change|go) to (?:the |a )?${nameRe}(?: theme| look| mode)?`),
+      anchored(String.raw`(?:turn on|enable|use|set) (?:the )?${nameRe}(?: theme| look| mode)?`),
+      anchored(String.raw`(?:the |a )?${nameRe}(?: theme| look| mode)?`)
+    ],
+    action: { type: 'apply-theme', themeId },
+    summary: `Switched to the ${label} theme.`
+  })),
+  {
+    // Colors: imperative shapes only ("make it purple", "purple
+    // theme", bare "purple"). A color word inside a statement
+    // ("purple is my favorite", "the sky is blue") never matches.
+    // The patch carries the accent; applyRestyle fills in a matching
+    // background tint based on the current theme (or the dark/light
+    // shade asked for).
+    id: 'color-look',
+    patterns: [
+      anywhere(String.raw`make ${IT} (?:look )?(dark |light )?(purple|blue|green|red|pink|orange|teal|yellow)`),
+      anywhere(String.raw`(?:paint|turn|change) ${IT} (?:to )?(dark |light )?(purple|blue|green|red|pink|orange|teal|yellow)`),
+      anchored(String.raw`(?:switch|change|go) to (?:a |the )?(dark |light )?(purple|blue|green|red|pink|orange|teal|yellow)(?: theme| look| mode)?`),
+      anchored(String.raw`(?:a |the )?(dark |light )?(purple|blue|green|red|pink|orange|teal|yellow) (?:theme|look|mode)`),
+      anchored(String.raw`(purple|blue|green|red|pink|orange|teal|yellow)`)
+    ],
+    build(match) {
+      const groups = match.slice(1).filter(Boolean).map((g) => g.trim());
+      const color = groups.at(-1);
+      const shade = groups.length > 1 ? groups[0] : null;
+      return {
+        action: {
+          type: 'customize-theme',
+          color,
+          shade,
+          patch: { colors: { accent: COLOR_LOOKS[color].accent } }
+        },
+        summary: `Made it ${shade ? `${shade} ` : ''}${color}.`
+      };
+    }
+  },
+  {
+    id: 'text-bigger',
+    patterns: [
+      anywhere(String.raw`make (?:the )?(?:text|font) (?:bigger|larger)`),
+      anywhere(String.raw`(?:increase|raise) (?:the )?(?:text|font) size`),
+      anchored(String.raw`(?:bigger|larger) (?:text|font)`)
+    ],
+    action: { type: 'customize-theme', patch: { fontScaleDelta: 0.1 } },
+    summary: 'Made the text bigger.'
+  },
+  {
+    id: 'text-smaller',
+    patterns: [
+      anywhere(String.raw`make (?:the )?(?:text|font) smaller`),
+      anywhere(String.raw`(?:decrease|lower|reduce) (?:the )?(?:text|font) size`),
+      anchored(String.raw`smaller (?:text|font)`)
+    ],
+    action: { type: 'customize-theme', patch: { fontScaleDelta: -0.1 } },
+    summary: 'Made the text smaller.'
+  },
+  {
+    id: 'density-compact',
+    patterns: [
+      anywhere(String.raw`make ${IT} (?:more )?compact`),
+      anchored(String.raw`compact(?: layout| mode| look)?`)
+    ],
+    action: { type: 'customize-theme', patch: { density: 'compact' } },
+    summary: 'Made the layout compact.'
+  },
+  {
+    id: 'density-spacious',
+    patterns: [
+      anywhere(String.raw`make ${IT} (?:more )?spacious`),
+      anchored(String.raw`spacious(?: layout| mode| look)?`)
+    ],
+    action: { type: 'customize-theme', patch: { density: 'spacious' } },
+    summary: 'Made the layout spacious.'
+  },
+  {
+    id: 'density-comfortable',
+    patterns: [
+      anywhere(String.raw`make ${IT} comfortable`),
+      anchored(String.raw`comfortable(?: layout| mode| look)?`)
+    ],
+    action: { type: 'customize-theme', patch: { density: 'comfortable' } },
+    summary: 'Set the layout density back to comfortable.'
+  },
+  {
+    id: 'widgets-transparent',
+    patterns: [
+      anywhere(String.raw`make (?:the )?widgets transparent`),
+      anchored(String.raw`transparent widgets`)
+    ],
+    action: { type: 'customize-theme', patch: { widgetOpacity: 0.75 } },
+    summary: 'Made the widgets transparent.'
+  },
+  {
+    id: 'widgets-solid',
+    patterns: [
+      anywhere(String.raw`make (?:the )?widgets (?:solid|opaque)`),
+      anchored(String.raw`(?:solid|opaque) widgets`)
+    ],
+    action: { type: 'customize-theme', patch: { widgetOpacity: 1 } },
+    summary: 'Made the widgets solid.'
+  },
+  {
+    id: 'headers-hide',
+    patterns: [anywhere(String.raw`hide (?:the )?(?:widget )?headers?`)],
+    action: { type: 'layout-settings', patch: { showHeaders: false } },
+    summary: 'Hid the widget headers.'
+  },
+  {
+    id: 'headers-show',
+    patterns: [anywhere(String.raw`show (?:the )?(?:widget )?headers?`)],
+    action: { type: 'layout-settings', patch: { showHeaders: true } },
+    summary: 'Showing the widget headers.'
+  },
+  {
+    id: 'controls-hide',
+    patterns: [anywhere(String.raw`hide (?:the )?(?:widget )?controls?`)],
+    action: { type: 'layout-settings', patch: { showControls: false } },
+    summary: 'Hid the widget controls.'
+  },
+  {
+    id: 'controls-show',
+    patterns: [anywhere(String.raw`show (?:the )?(?:widget )?controls?`)],
+    action: { type: 'layout-settings', patch: { showControls: true } },
+    summary: 'Showing the widget controls.'
   },
   {
     id: 'theme-dark',
@@ -183,17 +411,17 @@ const RULES = [
 
 const GREETING = /^(?:hey|hi|hello|yo|ok|okay|please|thanks|thank you)(?:\s+muse)?[,!.\s]+/;
 const REQUEST_QUESTION =
-  /^(?:can|could|will|would) (?:you|we)(?: please)? (?=(?:make|switch|change|put|hide|show|remove|add|bring|reset|turn|enable|use|set|go|clean|simplify|undo|restore|darken|lighten)\b)/;
+  /^(?:can|could|will|would) (?:you|we)(?: please)? (?=(?:make|switch|change|put|hide|show|remove|add|bring|reset|turn|enable|use|set|go|clean|simplify|undo|restore|darken|lighten|paint)\b)/;
 const WANT_WRAPPER =
   /^(?:i (?:want|need|'d like|would like)(?: you)? to|i (?:want|need|'d like|would like)|give me|let's|lets|go ahead and|just|please)\s+/;
 const INFO_START =
   /^(?:what|why|how|when|where|who|whom|which|does|do|did|is|are|was|were|should|can i|could i|will it|would it|explain|describe|tell me|talk about|i wonder|i was wondering|i want to know|i'd like to know|do you know|did you know|if|because|while|since)\b/;
 const IMPERATIVE_START =
-  /^(?:make|switch|change|put|hide|show|remove|add|bring|reset|turn|enable|use|set|go|clean|simplify|undo|restore|darken|lighten|back)\b/;
+  /^(?:make|switch|change|put|hide|show|remove|add|bring|reset|turn|enable|use|set|go|clean|simplify|undo|restore|darken|lighten|paint|back)\b/;
 const NEGATION =
-  /\b(?:don't|do not|dont|never)\b[^.!?;]{0,40}?\b(?:make|switch|change|put|hide|show|remove|add|bring|reset|turn|enable|use|set|clean|simplify|undo|restore|dark|light|minimal|console|games|clutter|default)\b/;
+  /\b(?:don't|do not|dont|never)\b[^.!?;]{0,40}?\b(?:make|switch|change|put|hide|show|remove|add|bring|reset|turn|enable|use|set|clean|simplify|undo|restore|paint|dark|light|minimal|console|games|clutter|default|neon|forest|ocean|pastel|purple|blue|green|red|pink|orange|teal|yellow|compact|spacious|transparent|animations?|headers?|controls?)\b/;
 const NEGATED_WANT =
-  /\b(?:don't|do not|dont)\s+(?:want|need|like)\b[^.!?;]{0,30}?\b(?:dark|light|minimal|console|games|clutter|default|theme|layout)\b/;
+  /\b(?:don't|do not|dont)\s+(?:want|need|like)\b[^.!?;]{0,30}?\b(?:dark|light|minimal|console|games|clutter|default|theme|layout|neon|forest|ocean|pastel|purple|blue|green|red|pink|orange|teal|yellow|compact|spacious|transparent)\b/;
 
 /**
  * Normalise a message for matching, or return null when the message
@@ -257,7 +485,7 @@ function commandText(message) {
   if (
     NEGATION.test(refusalCheck) ||
     NEGATED_WANT.test(refusalCheck) ||
-    /\bnot (?:dark|light|minimal|console)\b/.test(refusalCheck) ||
+    /\bnot (?:dark|light|minimal|console|neon|forest|ocean|pastel|purple|blue|green|red|pink|orange|teal|yellow|compact|spacious|transparent)\b/.test(refusalCheck) ||
     /\bno (?:dark|light) (?:mode|theme)\b/.test(refusalCheck) ||
     /\bwithout (?:dark|light) (?:mode|theme)\b/.test(refusalCheck)
   ) {
@@ -277,11 +505,81 @@ export function parseRestyle(message) {
   const text = commandText(message);
   if (!text) return null;
   for (const rule of RULES) {
-    if (rule.patterns.some((re) => re.test(text))) {
-      return { ruleId: rule.id, action: { ...rule.action }, summary: rule.summary };
+    for (const re of rule.patterns) {
+      const match = re.exec(text);
+      if (!match) continue;
+      if (rule.build) {
+        const built = rule.build(match);
+        return { ruleId: rule.id, action: built.action, summary: built.summary };
+      }
+      return {
+        ruleId: rule.id,
+        action: structuredClone(rule.action),
+        summary: rule.summary
+      };
     }
   }
   return null;
+}
+
+
+/**
+ * Apply a customize-theme action: patch the current look. When the
+ * current theme is a built-in, the result is cloned into the user's
+ * own 'my-look' theme (built-ins are never overwritten); when it is
+ * already a user theme, that theme is updated in place. The patch
+ * goes through applyThemePatch, so only validated fields land.
+ * `fontScaleDelta` is a restyle-only relative patch, resolved
+ * against the current scale here (and clamped by applyThemePatch).
+ */
+function applyCustomizeTheme(action, themeManager) {
+  const current = themeManager.getCurrentTheme();
+  const patch = structuredClone(action.patch || {});
+  if (action.color && COLOR_LOOKS[action.color]) {
+    const look = COLOR_LOOKS[action.color];
+    const currentIsLight =
+      contrastRatio(current.colors.background, '#000000') >
+      contrastRatio(current.colors.background, '#ffffff');
+    const shade = action.shade || (currentIsLight ? 'light' : 'dark');
+    const tint = look[shade];
+    patch.colors = {
+      ...(patch.colors || {}),
+      accent: look.accent,
+      background: tint.background,
+      surface: tint.surface,
+      border: tint.border
+    };
+    // Keep the user's text colors unless they would be unreadable
+    // on the new background.
+    if (contrastRatio(current.colors.text, tint.background) < 4.5) {
+      patch.colors.text = shade === 'light' ? '#1e293b' : '#f8fafc';
+    }
+    if (contrastRatio(current.colors.muted, tint.background) < 4.5) {
+      patch.colors.muted = shade === 'light' ? '#475569' : '#cbd5e1';
+    }
+    patch.background = {
+      type: 'gradient',
+      gradientFrom: tint.background,
+      gradientTo: tint.gradientTo,
+      gradientAngle: current.background?.gradientAngle ?? 135
+    };
+  }
+  if (typeof patch.fontScaleDelta === 'number') {
+    patch.fontScale = (current.fontScale ?? 1) + patch.fontScaleDelta;
+    delete patch.fontScaleDelta;
+  }
+  const patched = applyThemePatch(current, patch);
+  const isBuiltin = BUILTIN_THEMES.some((t) => t.id === current.id);
+  const saved = isBuiltin
+    ? themeManager.importTheme({
+        ...patched,
+        id: 'my-look',
+        name: 'My Look',
+        description: 'Your custom look, made by asking the AI.'
+      })
+    : themeManager.importTheme(patched);
+  themeManager.applyTheme(saved.id);
+  return saved;
 }
 
 /**
@@ -335,6 +633,35 @@ export function applyRestyle(parsed, managers) {
         }
         themeManager.applyTheme('minimal-dark');
         layoutManager.reset();
+        return { applied: true, summary: parsed.summary };
+      }
+      case 'customize-theme': {
+        if (!themeManager) return { applied: false, reason: 'Themes are not available right now.' };
+        const saved = applyCustomizeTheme(action, themeManager);
+        return { applied: true, summary: parsed.summary, themeId: saved.id };
+      }
+      case 'layout-settings': {
+        if (!layoutManager) return { applied: false, reason: 'Layout is not available right now.' };
+        if (typeof layoutManager.updateSettings === 'function') {
+          layoutManager.updateSettings(action.patch || {});
+        } else {
+          const layout = layoutManager.getLayout();
+          layoutManager.save({
+            ...layout,
+            settings: { ...(layout.settings || {}), ...(action.patch || {}) }
+          });
+        }
+        return { applied: true, summary: parsed.summary };
+      }
+      case 'widget-size': {
+        if (!layoutManager) return { applied: false, reason: 'Layout is not available right now.' };
+        const layout = layoutManager.getLayout();
+        if (!layout.widgets.some((w) => w.id === action.widget)) {
+          layoutManager.addWidget(action.widget, action.size);
+        } else {
+          layoutManager.resizeWidget(action.widget, action.size);
+        }
+        if (action.moveToFront) layoutManager.moveWidget(action.widget, 0);
         return { applied: true, summary: parsed.summary };
       }
       default:

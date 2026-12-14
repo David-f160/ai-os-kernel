@@ -6,6 +6,17 @@
 boots, and a fresh clone starts with one command.
 
 ### Added
+- **Maximum customization** — visual Theme Editor with live preview
+  (colors, system fonts, text size, density, radius, shadow/glow,
+  widget opacity, animations), wallpaper/gradient/pattern
+  backgrounds with blur/dim (images stay local, excluded from theme
+  export), 6 new preset looks (Neon, Cozy Warm, Forest, Ocean,
+  Mono/Terminal, Pastel), layout settings (columns, headers/controls,
+  title/greeting, clock/date format, widget renames, xlarge size),
+  and expanded plain-words restyle ("make it purple with big rounded
+  tiles", "games huge", "minimal no animations"). Custom CSS
+  deliberately not shipped: imported themes strip unknown fields so
+  shared themes can never inject code.
 - **Real WiFi** — status/scan/connect via `nmcli` (Linux) and
   `netsh wlan` (Windows), verified connect, honest unavailable states
   when no tool/adapter exists. No demo networks anywhere.
@@ -67,7 +78,7 @@ boots, and a fresh clone starts with one command.
   ETag revalidation, games/WiFi-status caching, clock/music/poll
   wake-ups reduced. Accessibility: landmarks, skip link, labels,
   focus, reduced motion, ≥4.5:1 contrast on builtin themes.
-- 348 automated tests.
+- 377 automated tests.
 - USB image and ISO built and booted in QEMU (BIOS + UEFI): reaches
   the AI OS service, `/api/health` healthy, dashboard HTTP 200.
 - Dashboard screenshot-verified desktop / Light / mobile.

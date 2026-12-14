@@ -256,7 +256,7 @@ describe('deep-debug: honesty + dashboard + config paths', () => {
 
   it('dashboard escapes widget titles and sends preset ids', () => {
     const html = readFileSync(join(root, 'src', 'ui', 'dashboard.html'), 'utf8');
-    assert.match(html, /<h2>\$\{escapeHtml\(title\)\}<\/h2>/);
+    assert.match(html, /heading\.textContent = shownTitle/); // titles via textContent, never innerHTML
     assert.match(html, /preset: preset\.id/);
     assert.doesNotMatch(html, /preset: preset\.name/);
     assert.doesNotMatch(html, /instantly customize your computer/);
