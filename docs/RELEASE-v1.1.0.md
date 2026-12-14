@@ -33,7 +33,11 @@ API Keys widget, or install Ollama for fully local answers.
 - Hardening: capped provider responses, authenticated sensitive
   reads, salted music ids, multi-process-safe vault writes
 - Faster dashboard (gzip + caching), accessibility pass
-- 330 automated tests
+- Voice AI (push-to-talk, Chrome/Edge; spoken replies off by
+  default) + command permissions (allowlist only, category
+  toggles, confirm-first, power off by default, audit log)
+- Reminders & timers widget with chat/voice intent and due banner
+- 348 automated tests
 
 ## Honest limits
 - Real hardware USB boot untested by us — your PC is the real test;

@@ -20,6 +20,22 @@ boots, and a fresh clone starts with one command.
   reuses them after. No manual env vars needed on your own PC.
 - Masonry dashboard packing, Light theme fixes, honest AI status
   labels ("Demo AI (mock)" instead of fake "Online").
+- **Voice AI** — push-to-talk in AI Chat (Chrome/Edge speech
+  recognition, honest unsupported message elsewhere), live
+  transcript, optional spoken replies (off by default). Voice uses
+  the exact same pipeline as typed chat; no extra privileges, no
+  wake word (always-listening rejected on privacy/performance).
+- **Command permissions** — fixed allowlist only (never shell or
+  arbitrary binary/path), per-category toggles in the Permissions
+  widget, confirm-button-only consequential actions, power off by
+  default, local audit log with no prompts/secrets/SSIDs/names.
+  See docs/PERMISSIONS.md.
+- **Reminders & timers** — dashboard widget + chat/voice intent
+  ("remind me in 10 minutes to…"), due banner, opt-in browser
+  notifications, local persistence, exact-match delete.
+- Media voice follow-through: volume up/down/mute (dashboard
+  player only), "what's playing?", play a scanned track by exact
+  title.
 
 ### Fixed
 - Auth bypass, vault self-destruction on a typo'd master key,
@@ -51,7 +67,7 @@ boots, and a fresh clone starts with one command.
   ETag revalidation, games/WiFi-status caching, clock/music/poll
   wake-ups reduced. Accessibility: landmarks, skip link, labels,
   focus, reduced motion, ≥4.5:1 contrast on builtin themes.
-- 330 automated tests.
+- 348 automated tests.
 - USB image and ISO built and booted in QEMU (BIOS + UEFI): reaches
   the AI OS service, `/api/health` healthy, dashboard HTTP 200.
 - Dashboard screenshot-verified desktop / Light / mobile.

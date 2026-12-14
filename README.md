@@ -50,6 +50,7 @@ AI is honestly labelled "Demo AI (mock)" — it never fakes being real.
 | Graphical desktop on booted image | ❌ Not yet — text console + web dashboard |
 | Voice AI (talk + spoken replies) | ✅ Push-to-talk in chat; needs Chrome/Edge for speech recognition — Firefox/Safari/iOS limits stated in the UI |
 | AI command permissions | ✅ Allowlisted commands only, per-category toggles in the Permissions widget; power off by default, consequential actions ask first |
+| Reminders & timers | ✅ Dashboard widget + "remind me in 10 minutes to…" via chat/voice; due banner in dashboard, optional browser notifications (opt-in), stored locally |
 
 Free-tier honesty: OpenRouter's free cap is per account and shared
 across its free models, so rotation routes around a saturated model
@@ -93,6 +94,7 @@ the dashboard address for your phone or another computer:
 - 🌐 **Local API Server** - RESTful API for controlling the AI OS
 - 🎨 **AI-Powered Personalization** - Tell the AI to make your computer exactly how you want it
 - 🎤 **Voice AI** - Push-to-talk button in AI Chat (Web Speech API; Chrome/Edge), live transcript, optional spoken replies (off by default). Voice goes through the exact same pipeline as typed chat — no extra privileges. Your browser may send audio to its maker's speech service; AI OS stores no audio
+- ⏰ **Reminders Widget** - Set reminders/timers in the dashboard or by saying "remind me in 10 minutes to stretch" / "set a timer for 2 hours"; due reminders pop a banner in the dashboard (browser notifications only if you opt in). Stored locally in `configs/reminders.json`, no external service. Existing layouts: Add a widget → Reminders
 - 🛡️ **Command Permissions** - The AI can actually do things — open apps, control music, scan WiFi, lock the screen — but only from a fixed allowlist, only in categories you leave on, and consequential actions ask first with a confirm button. Power (shutdown/restart/sleep) is off by default. Every command is audit-logged locally. See [docs/PERMISSIONS.md](docs/PERMISSIONS.md)
 
 ## Architecture
@@ -557,7 +559,8 @@ Click **🎤 Talk** in AI Chat and speak — or type, same pipeline either
 way. Requests like these map to allowlisted commands:
 
 - "Make it dark" / "Put my games on the front screen" (dashboard)
-- "Play music" / "Pause the music" (media)
+- "Play music" / "Pause the music" / "Volume up" / "Mute" / "What's playing?" (media — volume is the dashboard player only, never your OS master volume)
+- "Remind me in 10 minutes to stretch" / "Set a timer for 2 hours" / "What are my reminders?" (reminders)
 - "What WiFi networks are there?" (network scan)
 - "Open calculator" / "Lock my screen" (system actions — asks first)
 - "Shut down my computer" (power — **off by default**; enable it in
@@ -612,6 +615,8 @@ All endpoints are available at `http://localhost:3000/api/`
 | POST | /api/permissions | Toggle a permission category (auth) |
 | POST | /api/commands/execute | Run an allowlisted command if its category is on (auth; may return confirmation-required) |
 | POST | /api/commands/confirm | Confirm a pending consequential command with its single-use token (auth) |
+| GET/POST | /api/reminders | List/create reminders (auth; POST {text, delayMs} or {text, dueAt}) |
+| POST/DELETE | /api/reminders/:id/done, /api/reminders/:id | Mark done/undo, delete (auth) |
 | POST | /api/preset/apply | Apply a preset configuration |
 | POST | /api/desktop/customize | Customize desktop layout directly |
 
@@ -651,6 +656,8 @@ See [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) and [PRIVACY_POLICY.md](PRIVACY_P
 - [x] Web-based UI dashboard
 - [x] Voice AI (push-to-talk + optional spoken replies; Chrome/Edge speech recognition)
 - [x] AI command permissions (fixed allowlist, category toggles, confirm-first consequential actions, audit log — see docs/PERMISSIONS.md)
+- [x] Reminders & timers (widget + chat/voice intent, due banner, opt-in browser notifications, local storage)
+- [ ] Wake word — deliberately not shipped: always-listening is a privacy and performance cost; push-to-talk stays
 - [x] **Bootable USB/ISO creation (bare metal boot)**
 - [ ] Docker containerization
 - [x] Local AI inference engine (Ollama-backed, with mock fallback)

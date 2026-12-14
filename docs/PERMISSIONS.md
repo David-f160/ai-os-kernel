@@ -34,11 +34,20 @@ Permissions if your saved layout predates it). Settings persist in
 | Apps | On | No | Launch scanned games/apps by id |
 | System info | On | No | Read-only status summary |
 | System actions | On | **Yes** | Open calculator/file manager/browser/terminal, lock screen |
+| Reminders & timers | On | No | Create/list/delete reminders via chat/voice |
 | Power | **Off** | **Yes, always** | Shutdown/restart/sleep — even when enabled, always confirm-button only |
 
-Manual dashboard controls (theme picker, WiFi widget, game tiles)
-are not gated: permissions control what the **AI** may do, not what
-you may do.
+Manual dashboard controls (theme picker, WiFi widget, game tiles,
+reminders widget) are not gated: permissions control what the **AI**
+may do, not what you may do.
+
+Media commands include volume up/down/mute/unmute and "what's
+playing" — volume controls the dashboard player only, never the OS
+master volume. Reminders: "remind me in 10 minutes to…", "set a
+timer for 2 hours", "what are my reminders?", "delete the stretch
+reminder" (exact text match only; ambiguous matches are refused,
+never guessed). Reminder text is stored locally and never written
+to the audit log.
 
 ## Safety rules
 
@@ -62,12 +71,21 @@ you may do.
 - **Audit log.** Every command attempt is appended to
   `configs/command-audit.jsonl` (local only, gitignored): time,
   command id, source (voice/chat/button), result. No prompts,
-  passwords, or keys are logged. Recent activity shows in the
-  Permissions widget.
+  passwords, keys, SSIDs, game/track names, or reminder text are
+  logged — counts and generic outcomes only. Recent activity shows
+  in the Permissions widget.
 - **Intent guards.** Reported speech ("my friend told me to shut
-  down"), negations ("don't shut down"), and information questions
-  ("does shutdown save power?") are treated as conversation, not
-  commands.
+  down"), negations ("don't shut down", including quoted ones),
+  and information questions ("does shutdown save power?") are
+  treated as conversation, not commands. Multi-clause messages
+  ("make it dark and shut down") do neither half and say so.
+- **First-run lock.** Before first-run setup finishes and a key
+  exists, power cannot be enabled and confirmation-required
+  commands cannot run or be confirmed — the bootstrap window
+  can't be used to arm shutdown.
+- **No wake word.** Always-listening was assessed and deliberately
+  not shipped: privacy cost plus a permanently hot microphone
+  pipeline on weak PCs. Push-to-talk only.
 
 ## Platform notes
 
